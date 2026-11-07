@@ -174,3 +174,35 @@ export function SearchBar({ value, onChange, placeholder }) {
     </div>
   );
 }
+
+/** Developer credit shown at the foot of every page. */
+export function DevCredit({ style }) {
+  return (
+    <div className="dev-credit" style={style}>
+      <span>Developed by: Capt. Eng. Naif Alshammari</span>
+    </div>
+  );
+}
+
+/**
+ * Cards that double as a page's navigation (shared by HCC, PPM and CM).
+ * items: [{ key, label, icon?, value?, color?, warn? }]
+ */
+export function NavCards({ items, active, onPick }) {
+  return (
+    <div className="nav-cards" style={{ "--nav-cols": items.length }}>
+      {items.map(c => (
+        <button key={c.key} className={"stat-card nav-card" + (active === c.key ? " active" : "")}
+                style={{ "--sbar": c.color || "var(--green)" }} onClick={() => onPick(c.key)}>
+          {c.icon
+            ? <div className="nav-icon"><Ic d={c.icon} size={22} /></div>
+            : <div className="stat-value" style={{ color: c.color }}>
+                {c.value}
+                {c.warn > 0 && <span style={{ fontSize: 13, marginLeft: 7, color: "var(--orange)" }}>⚠{c.warn}</span>}
+              </div>}
+          <div className="stat-label">{c.label}</div>
+        </button>
+      ))}
+    </div>
+  );
+}

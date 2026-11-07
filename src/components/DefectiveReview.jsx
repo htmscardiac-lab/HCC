@@ -15,7 +15,7 @@ import { ChecklistViewer } from "../modules/PPM.jsx";
  *     yes → optional attachments (PDF / images) → Outgoing
  *     no  → defective-device report: faulty parts + failure types picked from
  *           admin-editable lists, findings text from the template, a
- *           recommendation → preview → save → Outgoing (Report ticked)
+ *           preview → save → Outgoing (Report ticked)
  *
  * Only the report DATA is saved; the PDF is produced on request.
  */
@@ -106,7 +106,6 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
   const partList = partsFor(config, device.deviceType);
   const partNames = partList.map(p => p.name);
   const failuresOf = (n) => (partList.find(p => p.name === n)?.failures || []).map(f => f.name);
-  const recs = (config?.recommendations || []).map(r => r.name);
 
   // Devices not owned by the hospital need manufacturer and model on the
   // report: typed in when missing, confirmed by the admin when already there.
@@ -129,8 +128,6 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
   });
   const [otherParts, setOtherParts] = useState(() =>
     (prev.parts || []).filter(p => !partNames.includes(p.part)).map(p => ({ ...p })));
-  const [rec, setRec] = useState(prev.recommendation || "");
-  const [recNote, setRecNote] = useState(prev.recommendationNote || "");
   const [findings, setFindings] = useState(prev.findings || "");
   const [findingsEdited, setFindingsEdited] = useState(!!prev.findings);
   const [step, setStep] = useState("form");                              // form | preview
@@ -149,8 +146,6 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
 
   const draft = {
     parts: chosenParts,
-    recommendation: rec,
-    recommendationNote: recNote.trim(),
     findings: findings.trim(),
     issuedBy: session.name,
     issuedByUsername: session.username,
@@ -197,7 +192,6 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
     if (!chosenParts.length) return "Select at least one faulty part.";
     if (chosenParts.some(p => !p.failure)) return "Choose a failure type for every selected part.";
     if (!draft.findings) return "Findings cannot be empty.";
-    if (template.showRecommendation && !rec) return "Choose a recommendation.";
     return "";
   };
 
@@ -369,17 +363,6 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
                       onChange={e => { setFindings(e.target.value); setFindingsEdited(true); }} />
           </div>
 
-          {template.showRecommendation && (
-            <div className="grid-2">
-              <div className="field"><label>Recommendation</label>
-                <select value={rec} onChange={e => setRec(e.target.value)}>
-                  <option value="">Choose…</option>
-                  {recs.map(r => <option key={r} value={r}>{r}</option>)}
-                </select></div>
-              <div className="field"><label>Recommendation note (optional)</label>
-                <input value={recNote} maxLength={200} onChange={e => setRecNote(e.target.value)} /></div>
-            </div>
-          )}
           <p style={{ fontSize: 11.5, color: "var(--text3)" }}>
             Issued by <strong>{session.name}</strong>. Only the report details are saved — the PDF is produced when you print it.
           </p>
@@ -393,7 +376,7 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
   );
 }
 
-// ── Admin: faulty parts, their failure types, recommendations ──────────
+// ── Admin: faulty parts and their failure types ──────────
 function ItemRow({ name, sub, first, last, onUp, onDown, onRename, onDelete, onToggle, open, children }) {
   return (
     <div style={{ background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8 }}>
@@ -434,7 +417,6 @@ function AddBox({ placeholder, onAdd }) {
 
 export function FaultyPartsModal({ config, deviceTypes = [], onChanged, onClose }) {
   const types = [...new Set([...deviceTypes, ...Object.keys(config?.parts || {})])].filter(Boolean);
-  const [tab, setTab] = useState("parts");
   const [type, setType] = useState(types[0] || "");
   const [open, setOpen] = useState({});                 // part id → expanded
   const [err, setErr] = useState("");
@@ -455,19 +437,13 @@ export function FaultyPartsModal({ config, deviceTypes = [], onChanged, onClose 
   };
 
   const parts = config?.parts?.[type] || [];
-  const recs = config?.recommendations || [];
 
   return (
     <Modal title="Faulty Parts" onClose={onClose} wide
       footer={<button className="btn-primary" onClick={onClose}>Done</button>}>
-      <div className="tab-bar" style={{ marginBottom: 14 }}>
-        <button className={"tab-btn" + (tab === "parts" ? " active" : "")} onClick={() => { setTab("parts"); setErr(""); }}>
-          <Ic d={D.wrench} size={13} /> Parts &amp; failure types
-        </button>
-        <button className={"tab-btn" + (tab === "recs" ? " active" : "")} onClick={() => { setTab("recs"); setErr(""); }}>
-          <Ic d={D.list} size={13} /> Recommendations
-        </button>
-      </div>
+      <p style={{ fontSize: 12.5, color: "var(--text3)", marginTop: 0, marginBottom: 14 }}>
+        Choose a device type, then open a part to manage its failure types.
+      </p>
 
       {config?.needsUpgrade && (
         <div className="alert alert-warn"><Ic d={D.warn} size={13} />
@@ -475,7 +451,7 @@ export function FaultyPartsModal({ config, deviceTypes = [], onChanged, onClose 
       )}
       {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
 
-      {tab === "parts" && (<>
+      {(<>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 14 }}>
           {types.map(t => (
             <button key={t} className={"btn-sm " + (t === type ? "btn-primary" : "btn-ghost")} onClick={() => { setType(t); setOpen({}); }}>
@@ -516,19 +492,6 @@ export function FaultyPartsModal({ config, deviceTypes = [], onChanged, onClose 
         </>)}
       </>)}
 
-      {tab === "recs" && (<>
-        <div style={{ marginBottom: 12 }}>
-          <AddBox placeholder="New recommendation" onAdd={n => run(() => api.addHccOption("recommendation", null, n))} />
-        </div>
-        {recs.length === 0 && <Empty label="The list is empty" />}
-        <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {recs.map((r, i) => (
-            <ItemRow key={r.id} name={r.name} first={i === 0} last={i === recs.length - 1}
-                     onUp={() => move(recs, i, -1)} onDown={() => move(recs, i, 1)}
-                     onRename={() => rename(r)} onDelete={() => remove(r)} />
-          ))}
-        </div>
-      </>)}
     </Modal>
   );
 }
@@ -564,7 +527,6 @@ export function TemplateModal({ config, session, onSaved, onClose }) {
   const sampleParts = [{ part: "Blower Motor", failure: "Does not power on", note: "" }];
   const sampleReport = {
     parts: sampleParts, findings: findingsFor(t, SAMPLE_DEVICE, sampleParts),
-    recommendation: (config?.recommendations || [])[0]?.name || "Return to the supplier / vendor for repair",
     issuedBy: session.name, issuedAt: new Date().toISOString(),
   };
 
@@ -608,7 +570,7 @@ export function TemplateModal({ config, session, onSaved, onClose }) {
         {text("footerNote", "Footer note")}
         <SL>Sections</SL>
         <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginTop: 8 }}>
-          {[["showPatient", "Patient information"], ["showChecklist", "Inspection results"], ["showRecommendation", "Recommendation"]].map(([k, l]) => (
+          {[["showPatient", "Patient information"], ["showChecklist", "Inspection results"]].map(([k, l]) => (
             <label key={k} className="checkbox-custom" style={{ fontSize: 12.5 }}>
               <input type="checkbox" checked={!!t[k]} onChange={e => set(k, e.target.checked)} /> {l}
             </label>

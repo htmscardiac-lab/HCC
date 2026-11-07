@@ -86,13 +86,28 @@ export const STYLE = `
   .stat-card::before { content:''; position: absolute; top:0; left:0; right:0; height:3px; background: var(--sbar,#1a6b3c); }
   .stat-value { font-family: var(--mono); font-size: 30px; font-weight: 600; line-height: 1; }
   .lh-break { display: none; }
+  .dev-credit { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap;
+                font-size: 11.5px; font-weight: 600; color: var(--text2); margin-top: 4px; }
+  .dev-credit-sep { color: var(--text3); }
+  /* A record leaving a list (Mark Done / Reopen): flash, slide away, fold up */
+  .card-leaving { animation: cardLeave .55s ease forwards; overflow: hidden; pointer-events: none; }
+  @keyframes cardLeave {
+    0%   { opacity: 1; transform: none; max-height: 1600px; }
+    25%  { opacity: 1; transform: none; box-shadow: 0 0 0 3px var(--green-mid); }
+    65%  { opacity: 0; transform: translateX(60px); max-height: 1600px; }
+    100% { opacity: 0; transform: translateX(60px); max-height: 0; margin: 0; padding-top: 0; padding-bottom: 0; border-width: 0; }
+  }
+  .move-toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 3000;
+                background: var(--green3); color: #fff; padding: 10px 18px; border-radius: 10px; font-size: 13px; font-weight: 600;
+                box-shadow: var(--shadow2); animation: toastIn .25s ease; }
+  @keyframes toastIn { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
   .lh-ar, .lh-en, .lh-user > div, .lh-logout { white-space: nowrap; }
   .app-header .header-actions button { white-space: nowrap; }
   @media (max-width: 1650px) { .lh-htms-text, .lh-brand > .lh-divider { display: none; } }
   @media (max-width: 1320px) { .app-header .header-actions button span { display: none; } }
   .stat-label { font-size: 11px; color: var(--text3); text-transform: uppercase; letter-spacing: .06em; font-weight: 700; }
   /* Stat cards that double as the page's navigation */
-  .nav-cards { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .nav-cards { display: grid; grid-template-columns: repeat(var(--nav-cols, 6), minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
   .nav-card { cursor: pointer; text-align: left; align-items: flex-start; font: inherit; padding: 14px 16px; border-radius: var(--radius2); transition: border-color .15s, background .15s, transform .15s; }
   .nav-card:hover { border-color: var(--green-mid); transform: translateY(-1px); }
   .nav-card.active { border: 2px solid var(--green); background: var(--green-lt); padding: 13px 15px; }

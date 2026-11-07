@@ -1,5 +1,5 @@
 import React from "react";
-import { Ic, D } from "../lib/utils.jsx";
+import { Ic, D, DevCredit } from "../lib/utils.jsx";
 import { MNGHA_LOGO, HTMS_LOGO } from "../lib/logos.js";
 
 const MODULES = [
@@ -168,6 +168,7 @@ export default function Launcher({ session, onPick, onLogout, stats,
 
       <footer style={{ padding: "16px 24px", textAlign: "center", fontSize: 11.5, color: "var(--text3)", borderTop: "1px solid var(--border)" }}>
         Cardiac Lab Platform · v2.0.0 · Ministry of National Guard Health Affairs
+        <DevCredit />
       </footer>
     </div>
   );

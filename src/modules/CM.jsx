@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Ic, D, uid, ts, fmt, Modal, Empty, SH, SL, SearchBar } from "../lib/utils.jsx";
+import { Ic, D, uid, ts, fmt, Modal, Empty, SH, SL, SearchBar, NavCards } from "../lib/utils.jsx";
 import BarcodeInput from "../components/BarcodeScanner.jsx";
 import { modelKey } from "../components/ListsManager.jsx";
 import { exportCMRecord, exportCMList } from "../lib/exportRecords.js";
@@ -21,18 +21,11 @@ export default function CM({ records, setRecords, session, deviceTypes, models, 
 
   return (
     <div>
-      <div className="tab-bar" style={{ marginBottom: 20 }}>
-        {[
-          { k: "new",      l: "New Work Order",    icon: D.plus,    n: null },
-          { k: "awaiting", l: "Awaiting Transfer", icon: D.clock,   n: awaiting.length },
-          { k: "history",  l: "History",           icon: D.archive, n: history.length },
-        ].map(t => (
-          <button key={t.k} className={"tab-btn" + (tab === t.k ? " active" : "")} onClick={() => setTab(t.k)}>
-            <Ic d={t.icon} size={13} /> {t.l}
-            {t.n !== null && <span className="count-dot">{t.n}</span>}
-          </button>
-        ))}
-      </div>
+      <NavCards active={tab} onPick={setTab} items={[
+        { key: "new",      label: "New Work Order",     icon: D.plus },
+        { key: "awaiting", label: "Awaiting Transfer", value: awaiting.length, color: awaiting.length ? "var(--orange)" : "var(--text2)" },
+        { key: "history",  label: "History",           value: history.length,  color: "var(--green)" },
+      ]} />
 
       {tab === "new"      && <NewCM setRecords={setRecords} session={session} deviceTypes={deviceTypes} models={models} cmActions={cmActions} onDone={() => setTab("awaiting")} />}
       {tab === "awaiting" && <CMList records={awaiting} setRecords={setRecords} session={session} mode="awaiting" />}
@@ -257,13 +250,26 @@ function CMList({ records, setRecords, session, mode }) {
         || (r.location || "").toLowerCase().includes(s);
   });
 
-  const markLogged = (id) =>
-    setRecords(rs => rs.map(r => r.id === id ? { ...r, cmmsStatus: "closed" } : r));
-  const reopen = (id) =>
-    setRecords(rs => rs.map(r => r.id === id ? { ...r, cmmsStatus: "pending" } : r));
+  // The card plays a short "leaving" animation before it moves list, and a
+  // toast says where it went — so it never just vanishes.
+  const [leaving, setLeaving] = useState({});
+  const [toast, setToast] = useState("");
+  const moveTo = (id, status, msg) => {
+    if (leaving[id]) return;
+    setLeaving(l => ({ ...l, [id]: true }));
+    setTimeout(() => {
+      setRecords(rs => rs.map(r => r.id === id ? { ...r, cmmsStatus: status } : r));
+      setLeaving(l => { const n = { ...l }; delete n[id]; return n; });
+      setToast(msg);
+      setTimeout(() => setToast(t => t === msg ? "" : t), 2600);
+    }, 550);
+  };
+  const markLogged = (id) => moveTo(id, "closed", "✓ Moved to History");
+  const reopen = (id) => moveTo(id, "pending", "↩ Moved back to Awaiting Transfer");
 
   return (
     <div>
+      {toast && <div className="move-toast">{toast}</div>}
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
         <SH title={awaiting ? "Awaiting Transfer" : "Work Order History"}
             sub={awaiting
@@ -291,7 +297,7 @@ function CMList({ records, setRecords, session, mode }) {
       {list.length === 0 && <Empty label={awaiting ? "Nothing awaiting CMMS entry" : "No history yet"} />}
 
       {list.map(r => (
-        <div key={r.id} className={"card" + (awaiting ? " card-overdue" : "")}>
+        <div key={r.id} className={"card" + (awaiting ? " card-overdue" : "") + (leaving[r.id] ? " card-leaving" : "")}>
           <div className="cardhead" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
             <div style={{ display: "flex", gap: 9, alignItems: "center", flexWrap: "wrap" }}>
               <span style={{ fontFamily: "var(--mono)", fontWeight: 700, color: "var(--orange)", fontSize: 14 }}>{r.htmSn}</span>
@@ -314,7 +320,7 @@ function CMList({ records, setRecords, session, mode }) {
               )}
               {session.role === "admin" && (awaiting ? (
                 <button className="btn-primary btn-sm" onClick={() => markLogged(r.id)}>
-                  <Ic d={D.check} size={12} stroke="#fff" /> Mark Done → History
+                  <Ic d={D.check} size={12} stroke="#fff" /> {leaving[r.id] ? "Done ✓" : "Mark Done → History"}
                 </button>
               ) : (
                 <button className="btn-ghost btn-sm" onClick={() => reopen(r.id)} title="Send back to Awaiting Transfer">

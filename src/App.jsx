@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { STYLE } from "./lib/theme.js";
 import { MNGHA_LOGO, HTMS_LOGO } from "./lib/logos.js";
-import { Ic, D, uid, Modal, SL } from "./lib/utils.jsx";
+import { Ic, D, uid, Modal, SL, DevCredit } from "./lib/utils.jsx";
 import { friendlyError, passwordProblem } from "./lib/supabase.js";
 import { useSynced } from "./lib/useSynced.js";
 import { writesSettled, syncState } from "./lib/syncState.js";
@@ -350,6 +350,7 @@ export default function App() {
 
         <footer style={{ padding: "14px 24px", textAlign: "center", fontSize: 11, color: "var(--text3)", borderTop: "1px solid var(--border)" }}>
           Cardiac Lab Platform · v{VERSION} · MNGHA
+          <DevCredit />
         </footer>
       </div>
 
@@ -537,7 +538,7 @@ function Login({ onLogin, notice = "" }) {
   };
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, background: "var(--bg)" }}>
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 18, padding: 20, background: "var(--bg)" }}>
       <div style={{
         background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 14,
         padding: 34, width: "min(420px,100%)", boxShadow: "var(--shadow2)"
@@ -593,6 +594,8 @@ function Login({ onLogin, notice = "" }) {
           </button>
         </div>
       </div>
+
+      <DevCredit />
 
       {signup && <SignupModal onClose={() => setSignup(false)} onActivated={onLogin} />}
 

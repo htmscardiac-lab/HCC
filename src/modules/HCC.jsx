@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from "react";
-import { Ic, D, uid, ts, localTs, fmt, hoursAgo, Modal, Empty, SH, SL, SearchBar } from "../lib/utils.jsx";
+import React, { useState, useEffect, useRef, createContext, useContext } from "react";
+import { Ic, D, uid, ts, localTs, fmt, hoursAgo, Modal, Empty, SH, SL, SearchBar, NavCards } from "../lib/utils.jsx";
 import BarcodeInput from "../components/BarcodeScanner.jsx";
 import ChecklistRunner from "../components/ChecklistRunner.jsx";
 import { ChecklistViewer } from "./PPM.jsx";
@@ -32,6 +32,35 @@ const stageOf = (r, d) =>
   d.stage || (r.status === "outgoing" || r.status === "archived" ? "outgoing" : "in_process");
 const devsAt = (r, stage) => (r.devices || []).filter(d => stageOf(r, d) === stage);
 const isActive = (r) => r.status !== "archived";
+
+/**
+ * A device (by HTM/SN) may sit on only one ACTIVE record at a time — In
+ * Process, Defective Review or Outgoing. Once its record is archived the same
+ * device can be registered again. The patient's MRN may repeat freely.
+ */
+const HccRecordsCtx = createContext([]);
+const normSn = (v) => String(v || "").trim().toUpperCase();
+const STAGE_LABEL = { in_process: "In Process", defective_review: "Defective Review", outgoing: "Outgoing" };
+
+function duplicateProblem(devices, hccRecords, exceptRecordId = null) {
+  const seen = new Set();
+  for (const d of devices) {
+    const k = normSn(d.htmSn);
+    if (!k) continue;
+    if (seen.has(k)) return `Device ${d.htmSn.trim()} is entered twice in this form.`;
+    seen.add(k);
+  }
+  for (const r of hccRecords) {
+    if (r.id === exceptRecordId || !isActive(r)) continue;
+    for (const d of r.devices || []) {
+      if (seen.has(normSn(d.htmSn))) {
+        return `Device ${d.htmSn} is already registered and is currently in ${STAGE_LABEL[stageOf(r, d)] || "progress"}. ` +
+               `It can be registered again once its record is archived.`;
+      }
+    }
+  }
+  return "";
+}
 
 /** Where an inspection result sends a device. */
 const routed = (d, condition) => condition === "working"
@@ -118,6 +147,7 @@ const durationText = (h) => {
  * identifying fields (HTM/SN, type, model, manufacturer) are editable here.
  */
 function EditRecordModal({ record, deviceTypes = [], onSave, onClose }) {
+  const hccRecords = useContext(HccRecordsCtx);
   const [mrn, setMrn]     = useState(record.mrn || "");
   const [name, setName]   = useState(record.patientName || "");
   const [ptype, setPtype] = useState(record.patientType || "outpatient");
@@ -153,6 +183,10 @@ function EditRecordModal({ record, deviceTypes = [], onSave, onClose }) {
     if (!filled.length) { setErr("Keep at least one device."); return; }
     if (filled.some(d => !d.htmSn.trim() || !d.deviceType)) {
       setErr("Every device row needs an HTM/SN and a Device Type."); return;
+    }
+    if (isActive(record)) {
+      const dup = duplicateProblem(filled, hccRecords, record.id);
+      if (dup) { setErr(dup); return; }
     }
 
     onSave({
@@ -416,24 +450,12 @@ export default function HCC({ records, setRecords, session, deviceTypes, templat
   ];
 
   return (
+    <HccRecordsCtx.Provider value={hcc}>
     <div>
       {tab !== "roster" && <OnDutyStrip roster={roster} users={users} onOpen={() => setTab("roster")} />}
 
       {/* Navigation */}
-      <div className="nav-cards">
-        {navCards.map(c => (
-          <button key={c.key} className={"stat-card nav-card" + (tab === c.key ? " active" : "")}
-                  style={{ "--sbar": c.color || "var(--green)" }} onClick={() => setTab(c.key)}>
-            {c.icon
-              ? <div className="nav-icon"><Ic d={c.icon} size={22} /></div>
-              : <div className="stat-value" style={{ color: c.color }}>
-                  {c.value}
-                  {c.warn > 0 && <span style={{ fontSize: 13, marginLeft: 7, color: "var(--orange)" }}>⚠{c.warn}</span>}
-                </div>}
-            <div className="stat-label">{c.label}</div>
-          </button>
-        ))}
-      </div>
+      <NavCards items={navCards} active={tab} onPick={setTab} />
 
       {tab === "incoming"   && <IncomingSection   setRecords={setRecords} session={session} deviceTypes={deviceTypes} />}
       {tab === "in_process" && <InProcessSection  records={inProcess} setRecords={setRecords} session={session} templates={templates} deviceTypes={deviceTypes} />}
@@ -445,11 +467,13 @@ export default function HCC({ records, setRecords, session, deviceTypes, templat
                                                   hccConfig={hccConfig} updateDevice={updateDevice} />}
       {tab === "roster"     && <RosterSection     roster={roster} users={users} session={session} />}
     </div>
+    </HccRecordsCtx.Provider>
   );
 }
 
 // ── Incoming ───────────────────────────────────────────────────────────
 function IncomingSection({ setRecords, session, deviceTypes }) {
+  const hccRecords = useContext(HccRecordsCtx);
   const blank = () => ({ id: uid(), htmSn: "", deviceType: "", model: "", manufacturer: "" });
   const [mrn, setMrn]     = useState("");
   const [name, setName]   = useState("");
@@ -484,6 +508,8 @@ function IncomingSection({ setRecords, session, deviceTypes }) {
     if (filled.some(d => !d.htmSn.trim() || !d.deviceType)) {
       setErr("All device rows must have HTM/SN and Device Type."); return;
     }
+    const dup = duplicateProblem(filled, hccRecords);
+    if (dup) { setErr(dup); return; }
 
     const rec = {
       id: uid(), module: "HCC",
@@ -1111,6 +1137,13 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
 
 // ── Archive ────────────────────────────────────────────────────────────
 function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, updateDevice }) {
+  const hccRecords = useContext(HccRecordsCtx);
+  // A reopened record must not put a device on two active records
+  const reopenBlocked = (r) => {
+    const dup = duplicateProblem(r.devices || [], hccRecords, r.id);
+    if (dup) window.alert(dup.replace("It can be registered again once its record is archived.", "Archive that record first, then reopen this one."));
+    return !!dup;
+  };
   const [q, setQ] = useState("");
   const [viewReport, setViewReport] = useState(null);
   const [files, setFiles] = useState(null);
@@ -1192,13 +1225,13 @@ function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, 
             )}
             {session.role === "admin" && (
               <button className="btn-ghost btn-sm" title="Reopen for correction"
-                      onClick={() => { if (window.confirm("Send this record back to Outgoing?")) sendBack(setRecords, r, "outgoing", session); }}>
+                      onClick={() => { if (reopenBlocked(r)) return; if (window.confirm("Send this record back to Outgoing?")) sendBack(setRecords, r, "outgoing", session); }}>
                 <Ic d={D.arrowL} size={13} /> To Outgoing
               </button>
             )}
             {session.role === "admin" && (
               <button className="btn-ghost btn-sm" title="Reopen for re-inspection"
-                      onClick={() => { if (window.confirm("Send this record back to In Process?")) sendBack(setRecords, r, "in_process", session); }}>
+                      onClick={() => { if (reopenBlocked(r)) return; if (window.confirm("Send this record back to In Process?")) sendBack(setRecords, r, "in_process", session); }}>
                 <Ic d={D.arrowL} size={13} /> To In Process
               </button>
             )}

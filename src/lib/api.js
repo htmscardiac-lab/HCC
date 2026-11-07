@@ -751,9 +751,7 @@ const missingTable = (e) => /does not exist|Could not find|PGRST205|42P01/i.test
 
 /**
  * Lists used by the defective-device report, as
- *   { parts: { [deviceType]: [{id,name}] },
- *     failures: { common: [{id,name}], byType: { [deviceType]: [{id,name}] } },
- *     recommendations: [{id,name}] }
+ *   { parts: { [deviceType]: [{ id, name, failures: [{id,name}] }] } }
  * plus the saved report template (null = use the default).
  */
 export async function loadHccConfig() {
@@ -763,27 +761,27 @@ export async function loadHccConfig() {
   ]);
   if (o.error) { if (missingTable(o.error)) return { missing: true }; throw o.error; }
   // device type → parts → each part's failure types
-  const parts = {}, byId = {}, recommendations = [];
+  const parts = {}, byId = {};
   const rows = o.data || [];
   rows.forEach(r => {
     if (r.kind === "part") {
       const item = { id: r.id, name: r.name, failures: [] };
       byId[r.id] = item;
       (parts[r.device_type] ||= []).push(item);
-    } else if (r.kind === "recommendation") recommendations.push({ id: r.id, name: r.name });
+    }
   });
   rows.forEach(r => {
     if (r.kind === "failure" && byId[r.part_id]) byId[r.part_id].failures.push({ id: r.id, name: r.name });
   });
   return {
-    parts, recommendations,
+    parts,
     // schema_hcc_v3.sql not run yet: rows have no part_id column
     needsUpgrade: rows.length > 0 && !("part_id" in rows[0]),
     template: t.error ? null : (t.data?.data || null),
   };
 }
 
-/** kind: part (needs deviceType) | failure (needs partId) | recommendation */
+/** kind: part (needs deviceType) | failure (needs partId) */
 export async function addHccOption(kind, deviceType, name, partId = null) {
   const { error } = await supabase.from("hcc_options").insert({
     kind, device_type: deviceType || null, part_id: partId, name: String(name).trim(), sort_order: 999,
