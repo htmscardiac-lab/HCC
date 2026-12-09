@@ -350,6 +350,12 @@ function InlineChecklist({ record }) {
           </div>
         );
       })}
+      {cl.errorCode && (
+        <div style={{ fontSize: 12.5, marginTop: 4 }}>
+          <b style={{ color: "var(--text3)" }}>Error Code / Message:</b>{" "}
+          <span dir="auto" style={{ fontFamily: "var(--mono)", color: "var(--red)" }}>{cl.errorCode}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -474,6 +480,11 @@ export function ChecklistViewer({ record, onClose, revisionOf = null }) {
             </div>
           );
         })}
+      </div>
+
+      <div style={{ marginTop: 12, fontSize: 13, padding: "9px 13px", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 7 }}>
+        <b style={{ color: "var(--text3)" }}>Error Code / Message:</b>{" "}
+        <span dir="auto" style={{ fontFamily: "var(--mono)", color: cl.errorCode ? "var(--red)" : "var(--text3)" }}>{cl.errorCode || "N/A"}</span>
       </div>
 
       {/* Earlier versions of this inspection are kept, never overwritten */}

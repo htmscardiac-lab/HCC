@@ -18,6 +18,7 @@ export default function ChecklistRunner({ template, context, onSubmit, onCancel 
   const [answers, setAnswers] = useState({});
   const [err, setErr]         = useState("");
   const [review, setReview]   = useState(false);
+  const [errorCode, setErrorCode] = useState("");
   const inputRef = useRef(null);
 
   const step  = steps[idx];
@@ -108,6 +109,8 @@ export default function ChecklistRunner({ template, context, onSubmit, onCancel 
       stepsSnapshot: steps,
       answers,
       summary,
+      // Error code or message shown on the device, if any ("" = none)
+      errorCode: errorCode.trim(),
       completedAt: ts()
     });
   };
@@ -163,7 +166,8 @@ export default function ChecklistRunner({ template, context, onSubmit, onCancel 
       {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
 
       {review ? (
-        <ReviewPane steps={steps} answers={answers} summary={summarise()} onJump={i => { setReview(false); setIdx(i); }} />
+        <ReviewPane steps={steps} answers={answers} summary={summarise()} onJump={i => { setReview(false); setIdx(i); }}
+                    errorCode={errorCode} onErrorCode={setErrorCode} />
       ) : (
         <div className="step-card">
           <div style={{ marginBottom: 18 }}>
@@ -373,7 +377,7 @@ function NoteBox({ value, onChange }) {
 }
 
 // ── Review pane ────────────────────────────────────────────────────────
-function ReviewPane({ steps, answers, summary, onJump }) {
+function ReviewPane({ steps, answers, summary, onJump, errorCode, onErrorCode }) {
   const label = (s, a) => {
     if (!a || a.value === "" || a.value === undefined) return "—";
     if (s.type === "pass_fail" || s.type === "pass_fail_na") {
@@ -470,6 +474,13 @@ function ReviewPane({ steps, answers, summary, onJump }) {
             </div>
           );
         })}
+      </div>
+
+      {/* Every checklist ends with an optional error code / message box */}
+      <div className="field" style={{ marginTop: 16, marginBottom: 0 }}>
+        <label>Error Code / Message <span style={{ textTransform: "none", fontWeight: 500, color: "var(--text3)" }}>(optional — as shown on the device)</span></label>
+        <input value={errorCode} maxLength={200} dir="auto" onChange={e => onErrorCode(e.target.value)}
+               placeholder="e.g. E-21 / Blower fault — leave empty if none" style={{ fontFamily: "var(--mono)" }} />
       </div>
     </>
   );

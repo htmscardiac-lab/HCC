@@ -261,6 +261,12 @@ function EditRecordModal({ record, deviceTypes = [], onSave, onClose }) {
                 <input value={d.manufacturer || ""} onChange={e => updDev(d.id, "manufacturer", e.target.value)} />
               </div>
             </div>
+            <div className="field" style={{ marginBottom: 0, marginTop: 9 }}>
+              <label>Patient Complaint <span style={{ textTransform: "none", fontWeight: 500, color: "var(--text3)" }}>(optional — what the patient says is wrong)</span></label>
+              <textarea value={d.complaint || ""} rows={2} maxLength={500} dir="auto"
+                        onChange={e => updDev(d.id, "complaint", e.target.value)}
+                        placeholder="e.g. Device turns off suddenly / الجهاز يطفي فجأة" />
+            </div>
             {!d._new && devs.filter(x => !x._new).length > 1 && (
               <button className="btn-danger btn-sm" style={{ marginTop: 9 }} onClick={() => removeDev(d.id)}>
                 <Ic d={D.trash} size={11} /> Remove device
@@ -310,6 +316,16 @@ function DI({ d }) {
         {d.deviceType}
         {d.model && <span style={{ fontFamily: "var(--mono)" }}> · {d.model}</span>}
       </div>
+      {d.complaint && (
+        <div dir="auto" style={{ fontSize: 12, color: "var(--text2)", marginTop: 3, textAlign: "start" }}>
+          <b style={{ color: "var(--text3)", fontWeight: 600 }}>Complaint:</b> {d.complaint}
+        </div>
+      )}
+      {d.checklist?.errorCode && (
+        <div style={{ fontSize: 12, color: "var(--red)", marginTop: 2 }}>
+          <b style={{ fontWeight: 600 }}>Error:</b> <span dir="auto" style={{ fontFamily: "var(--mono)" }}>{d.checklist.errorCode}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -602,6 +618,12 @@ function IncomingSection({ setRecords, session, deviceTypes }) {
                 <input value={d.manufacturer} onChange={e => updDev(d.id, "manufacturer", e.target.value)}
                        placeholder="e.g. Getinge" />
               </div>
+            </div>
+            <div className="field" style={{ marginBottom: 0, marginTop: 9 }}>
+              <label>Patient Complaint <span style={{ textTransform: "none", fontWeight: 500, color: "var(--text3)" }}>(optional — what the patient says is wrong)</span></label>
+              <textarea value={d.complaint || ""} rows={2} maxLength={500} dir="auto"
+                        onChange={e => updDev(d.id, "complaint", e.target.value)}
+                        placeholder="e.g. Device turns off suddenly / الجهاز يطفي فجأة" />
             </div>
             {devs.length > 1 && i < devs.length - 1 && (
               <button className="btn-danger btn-sm" style={{ marginTop: 9 }}

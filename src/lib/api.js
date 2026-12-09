@@ -585,6 +585,8 @@ const deviceRow = (d, recordId, i) => ({
   owned_by_hospital: d.ownedByHospital ?? null,
   report: d.report ?? null,
   attachments: d.attachments || [],
+  // What the patient reports is wrong with the device (free text, any language)
+  complaint: (d.complaint || "").trim() || null,
 });
 
 const deviceFromRow = (d) => ({
@@ -605,6 +607,7 @@ const deviceFromRow = (d) => ({
   ownedByHospital: d.owned_by_hospital ?? null,
   report: d.report || null,
   attachments: d.attachments || [],
+  complaint: d.complaint || "",
 });
 
 async function recordFromRow(row, devices) {
@@ -751,7 +754,7 @@ const missingTable = (e) => /does not exist|Could not find|PGRST205|42P01/i.test
 
 /**
  * Lists used by the defective-device report, as
- *   { parts: { [deviceType]: [{ id, name, failures: [{id,name}] }] } }
+ *   { issues: { common: [{id,name}], byType: { [deviceType]: [{id,name}] } } }
  * plus the saved report template (null = use the default).
  */
 export async function loadHccConfig() {
@@ -760,28 +763,25 @@ export async function loadHccConfig() {
     supabase.from("hcc_report_template").select("*").eq("id", 1).maybeSingle(),
   ]);
   if (o.error) { if (missingTable(o.error)) return { missing: true }; throw o.error; }
-  // device type → parts → each part's failure types
-  const parts = {}, byId = {};
+  // Issues the defective-device report can list: per device type, plus a
+  // common list (device_type null) offered for every type.
   const rows = o.data || [];
+  const issues = { common: [], byType: {} };
   rows.forEach(r => {
-    if (r.kind === "part") {
-      const item = { id: r.id, name: r.name, failures: [] };
-      byId[r.id] = item;
-      (parts[r.device_type] ||= []).push(item);
-    }
-  });
-  rows.forEach(r => {
-    if (r.kind === "failure" && byId[r.part_id]) byId[r.part_id].failures.push({ id: r.id, name: r.name });
+    if (r.kind !== "issue") return;
+    const item = { id: r.id, name: r.name };
+    if (r.device_type) (issues.byType[r.device_type] ||= []).push(item);
+    else issues.common.push(item);
   });
   return {
-    parts,
-    // schema_hcc_v3.sql not run yet: rows have no part_id column
-    needsUpgrade: rows.length > 0 && !("part_id" in rows[0]),
+    issues,
+    // schema_hcc_v6.sql not run yet: no issue lists at all
+    needsUpgrade: !rows.some(r => r.kind === "issue"),
     template: t.error ? null : (t.data?.data || null),
   };
 }
 
-/** kind: part (needs deviceType) | failure (needs partId) */
+/** kind: issue (deviceType, or null for the common list) */
 export async function addHccOption(kind, deviceType, name, partId = null) {
   const { error } = await supabase.from("hcc_options").insert({
     kind, device_type: deviceType || null, part_id: partId, name: String(name).trim(), sort_order: 999,

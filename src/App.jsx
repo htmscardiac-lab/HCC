@@ -474,9 +474,9 @@ function AppHeader({ session, module, meta, onBack, onLogout, onUsers, onBuilder
               <Ic d={D.chip} size={14} stroke="#fff" />
               <span style={{ fontSize: 12 }}>Lists</span>
             </button>
-            <button onClick={onFaults} title="Faulty parts and failure types (HCC)" style={hBtn}>
+            <button onClick={onFaults} title="Issues the HCC defective-device report can list" style={hBtn}>
               <Ic d={D.wrench} size={14} stroke="#fff" />
-              <span style={{ fontSize: 12 }}>Faulty Parts</span>
+              <span style={{ fontSize: 12 }}>Report Issues</span>
             </button>
             <button onClick={onVault} title={vaultOn ? "Patient data encrypted" : "Patient data NOT encrypted"} style={hBtn}>
               <Ic d={D.key} size={14} stroke={vaultOn ? "#fff" : "var(--gold-mid)"} />
