@@ -127,6 +127,8 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
   const [errorCode, setErrorCode] = useState(prev.errorCode ?? device.checklist?.errorCode ?? "");
   const hasChecklist = (device.checklist?.stepsSnapshot || []).length > 0;
   const [includeChecklist, setIncludeChecklist] = useState(!!prev.includeChecklist);
+  // The complaint as written at Incoming; the admin can tidy it for the report
+  const [complaint, setComplaint] = useState(prev.complaint ?? device.complaint ?? "");
   const [step, setStep] = useState("form");                              // form | preview
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
@@ -138,7 +140,7 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
 
   const draft = {
     issues: chosenIssues,
-    complaint: device.complaint || "",
+    complaint: complaint.trim(),
     errorCode: errorCode.trim(),
     includeChecklist: hasChecklist && includeChecklist,
     issuedBy: session.name,
@@ -197,6 +199,8 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
       if (problem) { setErr(problem); setStep("form"); return; }
       patch = { ownedByHospital: false, report: draft, reportChecked: true,
                 manufacturer: mfr.trim(), model: model.trim() };
+      // The device keeps the complaint as recorded at Incoming; the edited
+      // wording lives in the report only.
     }
     if (mode === "review") patch = { ...patch, stage: "outgoing", outgoingAt: ts() };
     setSaving(true);
@@ -281,8 +285,16 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
         {!hadDetails && <div style={{ marginBottom: 18 }} />}
 
           <SL>Patient complaint</SL>
-          <div dir="auto" style={{ margin: "8px 0 18px", padding: "9px 12px", background: "var(--surface2)", border: "1px solid var(--border)", borderRadius: 8, fontSize: 13, textAlign: "start", color: device.complaint ? "var(--text)" : "var(--text3)" }}>
-            {device.complaint || "N/A — no complaint was recorded at Incoming"}
+          <div className="field" style={{ margin: "8px 0 18px" }}>
+            <textarea value={complaint} rows={2} maxLength={500} dir="auto"
+                      onChange={e => setComplaint(e.target.value)}
+                      placeholder="No complaint was recorded at Incoming — leave empty for N/A" />
+            {device.complaint && complaint.trim() !== device.complaint.trim() && (
+              <div style={{ fontSize: 11.5, color: "var(--text3)", marginTop: 4 }}>
+                Edited. As written at Incoming: <span dir="auto">{device.complaint}</span>
+                {" · "}<button className="btn-ghost btn-sm" style={{ padding: "1px 7px" }} onClick={() => setComplaint(device.complaint)}>Restore</button>
+              </div>
+            )}
           </div>
 
           <SL>Issues found — {device.deviceType}</SL>

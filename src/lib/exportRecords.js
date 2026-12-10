@@ -194,6 +194,93 @@ export function exportHCCList(records, label = "HCC_Archive") {
   download(wb, `${safe(label)}_${new Date().toISOString().slice(0,10)}.xlsx`);
 }
 
+/**
+ * HCC records split by device type: one sheet per type (O2 Concentrator,
+ * CPAP & BIPAP, …), one row per device, and that type's checklist items as
+ * columns — so every device of a type can be compared side by side.
+ * opts.from / opts.to: "YYYY-MM-DD" (inclusive, either may be empty);
+ * opts.by: "entry" (received date) or "exit" (archived date).
+ */
+export function exportHCCByType(records, { from = "", to = "", by = "entry", label = "HCC_Archive" } = {}) {
+  const day = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return isNaN(d) ? "" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const inRange = (r) => {
+    const d = day(by === "exit" ? r.exitDate : r.entryDate);
+    if (!d) return !from && !to;
+    return (!from || d >= from) && (!to || d <= to);
+  };
+
+  // Group devices by type
+  const groups = {};
+  records.filter(inRange).forEach(r => (r.devices || []).forEach(d => {
+    (groups[d.deviceType || "Other"] ||= []).push({ r, d });
+  }));
+  const types = Object.keys(groups).sort();
+  if (!types.length) return 0;
+
+  const wb = XLSX.utils.book_new();
+  const used = new Set();
+  const sheetName = (t) => {
+    let n = String(t).replace(/[\[\]:*?/\\]/g, "-").slice(0, 31) || "Other";
+    let k = 2; while (used.has(n.toLowerCase())) n = `${n.slice(0, 28)} ${k++}`;
+    used.add(n.toLowerCase()); return n;
+  };
+
+  types.forEach(type => {
+    const items = groups[type];
+    // Checklist items of this type, in the order they first appear
+    const labels = [];
+    items.forEach(({ d }) => (d.checklist?.stepsSnapshot || []).forEach(st => {
+      if (!labels.includes(st.label)) labels.push(st.label);
+    }));
+
+    const head = [
+      "MRN", "Patient Name", "Patient Type", "Ward", "Phone", "Received", "Archived",
+      "Device No", "HTM/SN", "Model", "Manufacturer", "Patient Complaint", "Condition", "Error Code",
+      "Hospital Owned", "Issues Found", "Return", "Report", "Inspected By", "Inspection Date",
+      "Checklist", "Passed", "Failed", "N/A", ...labels, "Notes",
+    ];
+    const rows = [head];
+    items
+      .sort((a, b) => new Date(a.r.entryDate || 0) - new Date(b.r.entryDate || 0))
+      .forEach(({ r, d }) => {
+        const cl = d.checklist || {};
+        const byLabel = {};
+        (cl.stepsSnapshot || []).forEach(st => {
+          const { value, result } = answerCell(st, cl.answers?.[st.id]);
+          const note = cl.answers?.[st.id]?.note;
+          byLabel[st.label] = value + (result === "Fail" && value !== "Fail" ? " (Fail)" : "") + (note ? ` — ${note}` : "");
+        });
+        rows.push([
+          r.mrn, r.patientName, r.patientType, r.ward || "", r.phone || "",
+          fmt(r.entryDate), fmt(r.exitDate),
+          d.deviceNo || "", d.htmSn, d.model || "", d.manufacturer || "",
+          d.complaint || "", d.condition || "", cl.errorCode || "",
+          d.ownedByHospital === true ? "Yes" : d.ownedByHospital === false ? "No" : "",
+          (d.report?.issues?.length ? d.report.issues
+            : (d.report?.parts || []).map(p => p.failure ? `${p.part} (${p.failure})` : p.part)).join("; "),
+          d.returnChecked ? "Yes" : "No", d.reportChecked ? "Yes" : "No",
+          d.inspectedBy || "", fmt(d.inspectionDate),
+          cl.templateName || "",
+          cl.summary?.passed ?? "", cl.summary?.failed ?? "", cl.summary?.na ?? "",
+          ...labels.map(l => byLabel[l] ?? ""),
+          (r.notes || []).map(n => `[${fmt(n.at)} — ${n.by}] ${n.text}`).join("  |  "),
+        ]);
+      });
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws["!cols"] = autoWidth(rows);
+    ws["!freeze"] = { xSplit: 0, ySplit: 1 };
+    XLSX.utils.book_append_sheet(wb, ws, sheetName(type));
+  });
+
+  const range = from || to ? `_${from || "start"}_to_${to || "today"}` : `_${new Date().toISOString().slice(0, 10)}`;
+  download(wb, `${safe(label)}_by_type${range}.xlsx`);
+  return types.reduce((n, t) => n + groups[t].length, 0);
+}
+
 // ── CM ──────────────────────────────────────────────────────────────────
 
 /** One CM work order as a detailed sheet: device block + problems + parts. */

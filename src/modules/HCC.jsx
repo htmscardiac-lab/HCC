@@ -3,7 +3,7 @@ import { Ic, D, uid, ts, localTs, fmt, hoursAgo, Modal, Empty, SH, SL, SearchBar
 import BarcodeInput from "../components/BarcodeScanner.jsx";
 import ChecklistRunner from "../components/ChecklistRunner.jsx";
 import { ChecklistViewer } from "./PPM.jsx";
-import { exportHCCList } from "../lib/exportRecords.js";
+import { exportHCCList, exportHCCByType } from "../lib/exportRecords.js";
 import { printStickers, STICKER } from "../lib/sticker.js";
 import DefectiveSection, { useHccConfig, DefectiveReviewModal, ReportViewModal, AttachmentList } from "../components/DefectiveReview.jsx";
 import RosterSection, { useRoster, OnDutyStrip } from "../components/Roster.jsx";
@@ -1158,6 +1158,81 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
 }
 
 // ── Archive ────────────────────────────────────────────────────────────
+/** Export the archive to Excel: a date range, and one sheet per device type. */
+function ExportArchiveModal({ records, filtered, onClose }) {
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [by, setBy] = useState("entry");
+  const [layout, setLayout] = useState("byType");
+  const [err, setErr] = useState("");
+
+  const day = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso);
+    return isNaN(d) ? "" : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const inRange = records.filter(r => {
+    const d = day(by === "exit" ? r.exitDate : r.entryDate);
+    if (!d) return !from && !to;
+    return (!from || d >= from) && (!to || d <= to);
+  });
+  const devCount = inRange.reduce((n, r) => n + (r.devices || []).length, 0);
+
+  const go = () => {
+    setErr("");
+    if (from && to && from > to) { setErr("The From date is after the To date."); return; }
+    if (!devCount) { setErr("No devices in this date range."); return; }
+    if (layout === "byType") exportHCCByType(records, { from, to, by, label: "HCC_Archive" });
+    else exportHCCList(inRange, `HCC_Archive${from || to ? `_${from || "start"}_to_${to || "today"}` : ""}`);
+    onClose();
+  };
+
+  return (
+    <Modal title="Export Archive to Excel" onClose={onClose}
+      footer={<>
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-gold" onClick={go} disabled={!devCount}>
+          <Ic d={D.excel} size={13} stroke="#fff" /> Export {devCount} device{devCount === 1 ? "" : "s"}
+        </button>
+      </>}>
+      {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
+      <SL>Date range</SL>
+      <div className="grid-2" style={{ marginTop: 10 }}>
+        <div className="field"><label>From</label><input type="date" value={from} onChange={e => setFrom(e.target.value)} /></div>
+        <div className="field"><label>To</label><input type="date" value={to} onChange={e => setTo(e.target.value)} /></div>
+      </div>
+      <div className="field">
+        <label>Dates are</label>
+        <select value={by} onChange={e => setBy(e.target.value)}>
+          <option value="entry">Received date (Incoming)</option>
+          <option value="exit">Archived date</option>
+        </select>
+      </div>
+      <p style={{ fontSize: 11.5, color: "var(--text3)", marginTop: -6, marginBottom: 18 }}>Leave both dates empty to export everything.</p>
+
+      <SL>Layout</SL>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+        {[["byType", "One sheet per device type", "Each device on its own row, with that type's checklist items as columns."],
+          ["all", "All devices in one sheet", "The previous format: a Devices sheet plus a Checklist Detail sheet."]].map(([k, t, sub]) => (
+          <label key={k} className="checkbox-custom" style={{
+            alignItems: "flex-start", textTransform: "none", letterSpacing: 0, padding: "9px 12px", borderRadius: 8,
+            border: "1px solid " + (layout === k ? "var(--green)" : "var(--border)"),
+            background: layout === k ? "var(--green-lt)" : "var(--surface2)",
+          }}>
+            <input type="radio" name="layout" checked={layout === k} onChange={() => setLayout(k)} style={{ marginTop: 3, width: "auto", flex: "none" }} />
+            <span style={{ flex: 1, textAlign: "left" }}><b style={{ fontSize: 13 }}>{t}</b><br /><span style={{ fontSize: 12, color: "var(--text3)" }}>{sub}</span></span>
+          </label>
+        ))}
+      </div>
+      {filtered && (
+        <p style={{ fontSize: 11.5, color: "var(--orange)", marginTop: 12, marginBottom: 0 }}>
+          The search and condition filter on the Archive page apply to this export.
+        </p>
+      )}
+    </Modal>
+  );
+}
+
 function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, updateDevice }) {
   const hccRecords = useContext(HccRecordsCtx);
   // A reopened record must not put a device on two active records
@@ -1170,6 +1245,7 @@ function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, 
   const [viewReport, setViewReport] = useState(null);
   const [files, setFiles] = useState(null);
   const [decide, setDecide] = useState(null);
+  const [exporting, setExporting] = useState(false);
   const isAdmin = session.role === "admin";
   const [cond, setCond] = useState("all");
   const [viewCl, setViewCl] = useState(null);
@@ -1214,7 +1290,7 @@ function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, 
             </button>
           )}
           {session.role === "admin" && (
-            <button className="btn-gold btn-sm" onClick={() => exportHCCList(list, "HCC_Archive")}
+            <button className="btn-gold btn-sm" onClick={() => setExporting(true)}
                     disabled={list.length === 0}>
               <Ic d={D.excel} size={13} stroke="#fff" /> Export to Excel
             </button>
@@ -1296,6 +1372,9 @@ function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, 
         </div>
       ))}
 
+      {exporting && (
+        <ExportArchiveModal records={list} filtered={!!q || cond !== "all"} onClose={() => setExporting(false)} />
+      )}
       {viewReport && (
         <ReportViewModal record={viewReport.record} device={viewReport.device} template={hccConfig?.template}
                          onEdit={isAdmin ? () => { setDecide(viewReport); setViewReport(null); } : null}
