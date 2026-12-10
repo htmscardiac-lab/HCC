@@ -155,9 +155,9 @@ export default function Launcher({ session, onPick, onLogout, stats,
                     borderRadius: 20, padding: "4px 13px"
                   }}>
                     <span style={{ fontFamily: "var(--mono)", fontSize: 15, fontWeight: 700, color: m.color }}>
-                      {stats[m.id]}
+                      {stats[m.id] === null ? <span className="loading-dot" style={{ background: m.color }} /> : stats[m.id]}
                     </span>
-                    <span style={{ fontSize: 11, color: m.color, fontWeight: 600 }}>records</span>
+                    <span style={{ fontSize: 11, color: m.color, fontWeight: 600 }}>{stats[m.id] === null ? "loading…" : "records"}</span>
                   </div>
                 )}
               </div>

@@ -86,6 +86,12 @@ export const STYLE = `
   .stat-card::before { content:''; position: absolute; top:0; left:0; right:0; height:3px; background: var(--sbar,#1a6b3c); }
   .stat-value { font-family: var(--mono); font-size: 30px; font-weight: 600; line-height: 1; }
   .lh-break { display: none; }
+  .loading-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 16px;
+                 background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+                 font-size: 13px; font-weight: 600; color: var(--text2); }
+  .loading-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--green);
+                 animation: loadPulse 1s ease-in-out infinite; }
+  @keyframes loadPulse { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1.1); } }
   .dev-credit { display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap;
                 font-size: 11.5px; font-weight: 600; color: var(--text2); margin-top: 4px; }
   .dev-credit-sep { color: var(--text3); }

@@ -38,6 +38,9 @@ if (typeof window !== "undefined") {
 export default function App() {
   const [session, setSession] = useState(null);
   const [booting, setBooting] = useState(true);
+  // False until the first load after sign-in has arrived — until then the
+  // screens say "Loading…" instead of showing empty lists and zero counts.
+  const [loaded, setLoaded] = useState(false);
   const [error,   setError]   = useState("");
 
   const onError = useCallback((err) => {
@@ -84,6 +87,7 @@ export default function App() {
     setSession(null);
     setModule(null);
     resetRecords([]); resetTemplates([]); setUsersState([]); setRequests([]);
+    setLoaded(false);
   }, [resetRecords, resetTemplates]);
 
   // Signature of the last payload we applied, so polling can skip the state
@@ -101,7 +105,14 @@ export default function App() {
       return;
     }
     try {
-      const users = await api.loadUsers();
+      // Everything in one round trip: the account check, the encryption check
+      // and the data itself, instead of one request after another.
+      const checkSalt = vaultRef.current.status === "ready";
+      const [users, cfg, lists, tpls, recs, reqs] = await Promise.all([
+        api.loadUsers(),
+        checkSalt ? api.loadVaultConfig() : Promise.resolve(null),
+        api.loadLists(), api.loadTemplates(), api.loadRecords(), api.loadRequests(),
+      ]);
 
       // An administrator can suspend an account while its owner is still
       // signed in. Every refresh re-checks, so access is withdrawn within
@@ -112,8 +123,7 @@ export default function App() {
 
       // Passphrase changed on another device? Ask for the new one before
       // loading, otherwise patient details would show as unreadable.
-      if (vaultRef.current.status === "ready") {
-        const cfg = await api.loadVaultConfig();
+      if (checkSalt) {
         if (cfg && !cfg.missing && cfg.salt !== V.currentSalt()) {
           V.lock();
           setVault({ status: "locked", config: cfg });
@@ -121,13 +131,9 @@ export default function App() {
         }
       }
 
-      const [lists, tpls, recs, reqs] = await Promise.all([
-        api.loadLists(), api.loadTemplates(), api.loadRecords(), api.loadRequests(),
-      ]);
-
       // Nothing new? Leave the screen completely untouched.
       const sig = JSON.stringify([users, lists, tpls, recs, reqs]);
-      if (sig === lastSig.current) { setError(""); return; }
+      if (sig === lastSig.current) { setError(""); setLoaded(true); return; }
       lastSig.current = sig;
 
       setUsersState(users);
@@ -138,6 +144,7 @@ export default function App() {
       resetRecords(recs);
       setRequests(reqs);
       setError("");
+      setLoaded(true);
     } catch (err) { onError(err); }
   }, [onError, forceSignOut, resetDtypes, resetModels, resetActions, resetTemplates, resetRecords]);
 
@@ -218,6 +225,7 @@ export default function App() {
     lastSig.current = "";
     setSession(null); setModule(null);
     resetRecords([]); resetTemplates([]); setUsersState([]); setRequests([]);
+    setLoaded(false);
   };
 
   // ── Render ───────────────────────────────────────────────────────────
@@ -280,11 +288,11 @@ export default function App() {
   );
 
   if (!module) {
-    const stats = {
+    const stats = loaded ? {
       HCC: records.filter(r => r.module === "HCC").length,
       PPM: records.filter(r => r.module === "PPM").length,
       CM:  records.filter(r => r.module === "CM").length,
-    };
+    } : { HCC: null, PPM: null, CM: null };
     return (
       <>
         <style>{STYLE}</style>
@@ -327,6 +335,7 @@ export default function App() {
         />
 
         <main style={{ flex: 1, padding: "20px 24px 40px", maxWidth: 1400, margin: "0 auto", width: "100%" }}>
+          {!loaded && <LoadingBar />}
           {module === "HCC" && (
             <HCC records={records} setRecords={setRecords} session={session}
                  deviceTypes={dtypes.HCC} templates={templates} users={users} />
@@ -423,6 +432,15 @@ const sortUsers = (list) => [...list].sort((a, b) =>
   (a.role !== "admin") - (b.role !== "admin") ||
   String(a.createdAt || "\uffff").localeCompare(String(b.createdAt || "\uffff"))
 );
+
+/** Shown until the first load arrives, so empty lists are not mistaken for lost data. */
+function LoadingBar() {
+  return (
+    <div className="loading-bar">
+      <span className="loading-dot" /> Loading records…
+    </div>
+  );
+}
 
 // ── Header ─────────────────────────────────────────────────────────────
 function AppHeader({ session, module, meta, onBack, onLogout, onUsers, onBuilder, onLists, onFaults, onVault, vaultOn, pendingCount }) {
