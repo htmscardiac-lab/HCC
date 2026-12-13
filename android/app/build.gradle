@@ -1,0 +1,43 @@
+plugins { id "com.android.application" }
+
+// Signing: a fixed key from the environment when provided (so a new version
+// installs over the old one); otherwise the build makes a one-off key.
+def ks = System.getenv("APK_KEYSTORE")
+
+android {
+    namespace "sa.mngha.htms.cardiaclab"
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "sa.mngha.htms.cardiaclab"
+        minSdk 26
+        targetSdk 34
+        versionCode Integer.parseInt(System.getenv("APK_VERSION_CODE") ?: "1")
+        versionName System.getenv("APK_VERSION_NAME") ?: "1.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file(ks ?: "release.jks")
+            storePassword System.getenv("APK_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("APK_KEY_ALIAS") ?: "cardiaclab"
+            keyPassword System.getenv("APK_KEYSTORE_PASSWORD")
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation "androidx.appcompat:appcompat:1.7.0"
+}
