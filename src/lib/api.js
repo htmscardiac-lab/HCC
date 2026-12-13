@@ -669,21 +669,88 @@ async function recordFromRow(row, devices) {
   };
 }
 
-export async function loadRecords() {
-  const [rec, dev] = await Promise.all([
-    supabase.from("records").select("*").order("created_at", { ascending: false }),
-    supabase.from("devices").select("*"),
-  ]);
-  if (rec.error) throw rec.error;
-  if (dev.error) throw dev.error;
+// Finished work — the HCC archive and PPM/CM history — grows every month and
+// is only needed on those pages, so it is loaded on request. Everything
+// still in progress is loaded on every start.
+const ACTIVE_FILTER =
+  "and(module.eq.HCC,or(status.is.null,status.neq.archived))," +
+  "and(module.neq.HCC,or(cmms_status.is.null,cmms_status.neq.closed))";
 
+/** Devices of the given records, fetched in chunks so the URL stays short. */
+async function devicesFor(ids) {
+  const out = [];
+  for (let i = 0; i < ids.length; i += 80) {
+    const { data, error } = await supabase.from("devices").select("*").in("record_id", ids.slice(i, i + 80));
+    if (error) throw error;
+    out.push(...(data || []));
+  }
+  return out;
+}
+
+/**
+ * withArchive = false → records still in progress, plus how many finished
+ *                       records exist per module (archiveCounts).
+ * withArchive = true  → every record (archiveCounts null).
+ */
+export async function loadRecords({ withArchive = false } = {}) {
+  let recRows, devRows, archiveCounts = null;
+
+  if (withArchive) {
+    const [rec, dev] = await Promise.all([
+      supabase.from("records").select("*").order("created_at", { ascending: false }),
+      supabase.from("devices").select("*"),
+    ]);
+    if (rec.error) throw rec.error;
+    if (dev.error) throw dev.error;
+    recRows = rec.data || []; devRows = dev.data || [];
+  } else {
+    try {
+      return await loadActiveRecords();
+    } catch (err) {
+      // If the filtered query is ever refused, fall back to loading
+      // everything (the old behaviour) rather than showing nothing.
+      console.error("Active-only load failed, loading everything", err);
+      return loadRecords({ withArchive: true });
+    }
+  }
+
+  return buildRecords(recRows, devRows, archiveCounts);
+}
+
+async function loadActiveRecords() {
+  const head = (q) => q.select("id", { count: "exact", head: true });
+  const [rec, hccA, ppmA, cmA] = await Promise.all([
+    supabase.from("records").select("*").or(ACTIVE_FILTER).order("created_at", { ascending: false }),
+    head(supabase.from("records")).eq("module", "HCC").eq("status", "archived"),
+    head(supabase.from("records")).eq("module", "PPM").eq("cmms_status", "closed"),
+    head(supabase.from("records")).eq("module", "CM").eq("cmms_status", "closed"),
+  ]);
+  for (const r of [rec, hccA, ppmA, cmA]) if (r.error) throw r.error;
+  const recRows = rec.data || [];
+  const hccIds = recRows.filter(r => r.module === "HCC").map(r => r.id);
+  const devRows = hccIds.length ? await devicesFor(hccIds) : [];
+  return buildRecords(recRows, devRows, { HCC: hccA.count || 0, PPM: ppmA.count || 0, CM: cmA.count || 0 });
+}
+
+async function buildRecords(recRows, devRows, archiveCounts) {
   const byRecord = new Map();
-  (dev.data || []).forEach(d => {
+  devRows.forEach(d => {
     if (!byRecord.has(d.record_id)) byRecord.set(d.record_id, []);
     byRecord.get(d.record_id).push(d);
   });
+  const records = await Promise.all(recRows.map(r => recordFromRow(r, byRecord.get(r.id) || [])));
+  return { records, archiveCounts };
+}
 
-  return Promise.all((rec.data || []).map(r => recordFromRow(r, byRecord.get(r.id) || [])));
+/**
+ * A number that goes up whenever anything the screens show changes
+ * (schema_hcc_v7.sql). Lets the periodic check ask "anything new?" in one
+ * tiny request instead of downloading everything. null = not available.
+ */
+export async function loadDataVersion() {
+  const { data, error } = await supabase.rpc("data_version");
+  if (error) return null;
+  return data ?? null;
 }
 
 /**

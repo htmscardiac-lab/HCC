@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, createContext, useContext } from "react";
-import { Ic, D, uid, ts, localTs, fmt, hoursAgo, Modal, Empty, SH, SL, SearchBar, NavCards } from "../lib/utils.jsx";
+import { Ic, D, uid, ts, localTs, fmt, hoursAgo, Modal, Empty, SH, SL, SearchBar, NavCards, LoadingNote, ARCHIVE_ALL } from "../lib/utils.jsx";
 import BarcodeInput from "../components/BarcodeScanner.jsx";
 import ChecklistRunner from "../components/ChecklistRunner.jsx";
 import { ChecklistViewer } from "./PPM.jsx";
@@ -434,8 +434,10 @@ function NotesModal({ record, session, onAdd, onDelete, onClose }) {
 }
 
 // ── HCC root ───────────────────────────────────────────────────────────
-export default function HCC({ records, setRecords, session, deviceTypes, templates, users = [] }) {
+export default function HCC({ records, setRecords, session, deviceTypes, templates, users = [], archive = ARCHIVE_ALL }) {
   const [tab, setTab] = useState("incoming");
+  // The archive is fetched the first time its page is opened
+  useEffect(() => { if (tab === "archive" && !archive.loaded) archive.request(); }, [tab, archive.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const roster = useRoster();
   const { config: hccConfig, reload: reloadHccConfig } = useHccConfig();
 
@@ -461,7 +463,7 @@ export default function HCC({ records, setRecords, session, deviceTypes, templat
     { key: "in_process", label: "In Process",       value: inProcess.length, color: overdue > 0 ? "var(--orange)" : "var(--gold)", warn: overdue },
     { key: "defective",  label: "Defective Review", value: defCount,         color: defCount > 0 ? "var(--red)" : "var(--text2)" },
     { key: "outgoing",   label: "Outgoing",         value: outgoing.length,  color: outOverdue > 0 ? "var(--orange)" : "var(--green)", warn: outOverdue },
-    { key: "archive",    label: "Archived",         value: archived.length,  color: "var(--text2)" },
+    { key: "archive",    label: "Archived",         value: archive.loaded ? archived.length : (archive.counts?.HCC ?? 0), color: "var(--text2)" },
     { key: "roster",     label: "On-Call",          icon: D.calendar },
   ];
 
@@ -479,8 +481,10 @@ export default function HCC({ records, setRecords, session, deviceTypes, templat
                                                   reloadConfig={reloadHccConfig} deviceTypes={deviceTypes} updateDevice={updateDevice} />}
       {tab === "outgoing"   && <OutgoingSection   records={outgoing}  setRecords={setRecords} session={session} deviceTypes={deviceTypes} templates={templates}
                                                   hccConfig={hccConfig} updateDevice={updateDevice} />}
-      {tab === "archive"    && <ArchiveSection    records={archived}  setRecords={setRecords} session={session} deviceTypes={deviceTypes}
-                                                  hccConfig={hccConfig} updateDevice={updateDevice} />}
+      {tab === "archive"    && (archive.loaded
+        ? <ArchiveSection records={archived} setRecords={setRecords} session={session} deviceTypes={deviceTypes}
+                          hccConfig={hccConfig} updateDevice={updateDevice} />
+        : <LoadingNote label="Loading archive…" />)}
       {tab === "roster"     && <RosterSection     roster={roster} users={users} session={session} />}
     </div>
     </HccRecordsCtx.Provider>

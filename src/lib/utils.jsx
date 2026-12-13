@@ -206,3 +206,13 @@ export function NavCards({ items, active, onPick }) {
     </div>
   );
 }
+
+/** Shown while finished records (archive / history) are being fetched. */
+export function LoadingNote({ label = "Loading…" }) {
+  return (
+    <div className="loading-bar"><span className="loading-dot" /> {label}</div>
+  );
+}
+
+/** Default for screens rendered without the archive loader (everything loaded). */
+export const ARCHIVE_ALL = { loaded: true, loading: false, counts: null, request: () => {} };

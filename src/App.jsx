@@ -41,6 +41,11 @@ export default function App() {
   // False until the first load after sign-in has arrived — until then the
   // screens say "Loading…" instead of showing empty lists and zero counts.
   const [loaded, setLoaded] = useState(false);
+  // Finished records (HCC archive, PPM/CM history) are loaded only once one
+  // of those pages is opened. Until then only their counts are known.
+  const [archive, setArchive] = useState({ loaded: false, loading: false, counts: { HCC: 0, PPM: 0, CM: 0 } });
+  const archiveWanted = useRef(false);
+  const lastVersion = useRef(null);
   const [error,   setError]   = useState("");
 
   const onError = useCallback((err) => {
@@ -88,6 +93,8 @@ export default function App() {
     setModule(null);
     resetRecords([]); resetTemplates([]); setUsersState([]); setRequests([]);
     setLoaded(false);
+    archiveWanted.current = false; lastVersion.current = null;
+    setArchive({ loaded: false, loading: false, counts: { HCC: 0, PPM: 0, CM: 0 } });
   }, [resetRecords, resetTemplates]);
 
   // Signature of the last payload we applied, so polling can skip the state
@@ -108,11 +115,13 @@ export default function App() {
       // Everything in one round trip: the account check, the encryption check
       // and the data itself, instead of one request after another.
       const checkSalt = vaultRef.current.status === "ready";
-      const [users, cfg, lists, tpls, recs, reqs] = await Promise.all([
+      const withArchive = archiveWanted.current;
+      const [users, cfg, lists, tpls, recData, reqs] = await Promise.all([
         api.loadUsers(),
         checkSalt ? api.loadVaultConfig() : Promise.resolve(null),
-        api.loadLists(), api.loadTemplates(), api.loadRecords(), api.loadRequests(),
+        api.loadLists(), api.loadTemplates(), api.loadRecords({ withArchive }), api.loadRequests(),
       ]);
+      const recs = recData.records;
 
       // An administrator can suspend an account while its owner is still
       // signed in. Every refresh re-checks, so access is withdrawn within
@@ -132,7 +141,11 @@ export default function App() {
       }
 
       // Nothing new? Leave the screen completely untouched.
-      const sig = JSON.stringify([users, lists, tpls, recs, reqs]);
+      // archiveCounts is null when everything was loaded (also the fallback)
+      const archiveState = withArchive || !recData.archiveCounts
+        ? { loaded: true, loading: false, counts: null }
+        : { loaded: false, loading: false, counts: recData.archiveCounts };
+      const sig = JSON.stringify([users, lists, tpls, recs, reqs, archiveState]);
       if (sig === lastSig.current) { setError(""); setLoaded(true); return; }
       lastSig.current = sig;
 
@@ -143,10 +156,19 @@ export default function App() {
       resetTemplates(tpls);
       resetRecords(recs);
       setRequests(reqs);
+      setArchive(archiveState);
       setError("");
       setLoaded(true);
     } catch (err) { onError(err); }
   }, [onError, forceSignOut, resetDtypes, resetModels, resetActions, resetTemplates, resetRecords]);
+
+  /** Opened the HCC archive or PPM/CM history: load finished records too. */
+  const requestArchive = useCallback(() => {
+    if (archiveWanted.current) return;
+    archiveWanted.current = true;
+    setArchive(a => ({ ...a, loading: true }));
+    reload();
+  }, [reload]);
 
   // Restore an existing sign-in on start-up
   useEffect(() => {
@@ -198,10 +220,21 @@ export default function App() {
     let stop = () => {};
     let poll = null;
 
-    const tick = () => { if (!document.hidden) reload(); };
-    const onVisible = () => { if (!document.hidden) reload(); };
+    // Cheap check first: download everything only when something changed.
+    // Without schema_hcc_v7.sql the check is unavailable (null) and it falls
+    // back to a full reload, as before.
+    const tick = async () => {
+      if (document.hidden) return;
+      const v = await api.loadDataVersion();
+      if (v === null || v !== lastVersion.current) {
+        lastVersion.current = v;
+        reload();
+      }
+    };
+    const onVisible = () => { tick(); };
 
     (async () => {
+      lastVersion.current = await api.loadDataVersion();
       await reload();
       stop = api.subscribeAll(reload);
       poll = setInterval(tick, 20000);
@@ -226,6 +259,8 @@ export default function App() {
     setSession(null); setModule(null);
     resetRecords([]); resetTemplates([]); setUsersState([]); setRequests([]);
     setLoaded(false);
+    archiveWanted.current = false; lastVersion.current = null;
+    setArchive({ loaded: false, loading: false, counts: { HCC: 0, PPM: 0, CM: 0 } });
   };
 
   // ── Render ───────────────────────────────────────────────────────────
@@ -288,11 +323,8 @@ export default function App() {
   );
 
   if (!module) {
-    const stats = loaded ? {
-      HCC: records.filter(r => r.module === "HCC").length,
-      PPM: records.filter(r => r.module === "PPM").length,
-      CM:  records.filter(r => r.module === "CM").length,
-    } : { HCC: null, PPM: null, CM: null };
+    const count = (m) => records.filter(r => r.module === m).length + (archive.loaded ? 0 : (archive.counts?.[m] || 0));
+    const stats = loaded ? { HCC: count("HCC"), PPM: count("PPM"), CM: count("CM") } : { HCC: null, PPM: null, CM: null };
     return (
       <>
         <style>{STYLE}</style>
@@ -338,16 +370,19 @@ export default function App() {
           {!loaded && <LoadingBar />}
           {module === "HCC" && (
             <HCC records={records} setRecords={setRecords} session={session}
-                 deviceTypes={dtypes.HCC} templates={templates} users={users} />
+                 deviceTypes={dtypes.HCC} templates={templates} users={users}
+                 archive={{ ...archive, request: requestArchive }} />
           )}
           {module === "PPM" && (
             <PPM records={records} setRecords={setRecords} session={session}
-                 deviceTypes={dtypes.PPM} models={models} templates={templates} />
+                 deviceTypes={dtypes.PPM} models={models} templates={templates}
+                 archive={{ ...archive, request: requestArchive }} />
           )}
           {module === "CM" && (
             session.role === "admin" ? (
               <CM records={records} setRecords={setRecords} session={session}
-                  deviceTypes={dtypes.CM} models={models} cmActions={cmActions} />
+                  deviceTypes={dtypes.CM} models={models} cmActions={cmActions}
+                  archive={{ ...archive, request: requestArchive }} />
             ) : (
               <div className="alert alert-warn" style={{ marginTop: 8 }}>
                 <Ic d={D.shield} size={14} />

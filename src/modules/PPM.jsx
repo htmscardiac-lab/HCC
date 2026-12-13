@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Ic, D, uid, ts, fmt, Modal, Empty, SH, SL, SearchBar, NavCards } from "../lib/utils.jsx";
+import React, { useState, useEffect } from "react";
+import { Ic, D, uid, ts, fmt, Modal, Empty, SH, SL, SearchBar, NavCards, LoadingNote, ARCHIVE_ALL } from "../lib/utils.jsx";
 import BarcodeInput from "../components/BarcodeScanner.jsx";
 import ChecklistRunner from "../components/ChecklistRunner.jsx";
 import { modelKey } from "../components/ListsManager.jsx";
@@ -15,8 +15,10 @@ const isClosed = (r) => r.cmmsStatus === "closed";
  * the hospital CMMS and marks it logged, which moves it to History.
  *   New PPM  →  Awaiting CMMS  →  History
  */
-export default function PPM({ records, setRecords, session, deviceTypes, models, templates }) {
+export default function PPM({ records, setRecords, session, deviceTypes, models, templates, archive = ARCHIVE_ALL }) {
   const [tab, setTab] = useState("new");
+  // History is fetched the first time its page is opened
+  useEffect(() => { if (tab === "history" && !archive.loaded) archive.request(); }, [tab, archive.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ppmRecords = records.filter(r => r.module === "PPM");
   const awaiting = ppmRecords.filter(r => !isClosed(r));
@@ -27,12 +29,14 @@ export default function PPM({ records, setRecords, session, deviceTypes, models,
       <NavCards active={tab} onPick={setTab} items={[
         { key: "new",      label: "New PPM",     icon: D.plus },
         { key: "awaiting", label: "Awaiting Transfer", value: awaiting.length, color: awaiting.length ? "var(--orange)" : "var(--text2)" },
-        { key: "history",  label: "History",           value: history.length,  color: "var(--green)" },
+        { key: "history",  label: "History",           value: archive.loaded ? history.length : (archive.counts?.PPM ?? 0), color: "var(--green)" },
       ]} />
 
       {tab === "new"      && <NewPPM setRecords={setRecords} session={session} deviceTypes={deviceTypes} models={models} templates={templates} onDone={() => setTab("awaiting")} />}
       {tab === "awaiting" && <PPMList records={awaiting} setRecords={setRecords} session={session} mode="awaiting" />}
-      {tab === "history"  && <PPMList records={history}  setRecords={setRecords} session={session} mode="history" />}
+      {tab === "history"  && (archive.loaded
+        ? <PPMList records={history}  setRecords={setRecords} session={session} mode="history" />
+        : <LoadingNote label="Loading history…" />)}
     </div>
   );
 }

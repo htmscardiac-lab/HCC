@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { Ic, D, uid, ts, fmt, Modal, Empty, SH, SL, SearchBar, NavCards } from "../lib/utils.jsx";
+import React, { useState, useEffect } from "react";
+import { Ic, D, uid, ts, fmt, Modal, Empty, SH, SL, SearchBar, NavCards, LoadingNote, ARCHIVE_ALL } from "../lib/utils.jsx";
 import BarcodeInput from "../components/BarcodeScanner.jsx";
 import { modelKey } from "../components/ListsManager.jsx";
 import { exportCMRecord, exportCMList } from "../lib/exportRecords.js";
@@ -13,8 +13,10 @@ const isClosed = (r) => r.cmmsStatus === "closed";
  * it done, which moves it to History.
  *   New Work Order  →  Awaiting CMMS  →  History
  */
-export default function CM({ records, setRecords, session, deviceTypes, models, cmActions }) {
+export default function CM({ records, setRecords, session, deviceTypes, models, cmActions, archive = ARCHIVE_ALL }) {
   const [tab, setTab] = useState("new");
+  // History is fetched the first time its page is opened
+  useEffect(() => { if (tab === "history" && !archive.loaded) archive.request(); }, [tab, archive.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   const cmRecords = records.filter(r => r.module === "CM");
   const awaiting = cmRecords.filter(r => !isClosed(r));
   const history  = cmRecords.filter(isClosed);
@@ -24,12 +26,14 @@ export default function CM({ records, setRecords, session, deviceTypes, models, 
       <NavCards active={tab} onPick={setTab} items={[
         { key: "new",      label: "New Work Order",     icon: D.plus },
         { key: "awaiting", label: "Awaiting Transfer", value: awaiting.length, color: awaiting.length ? "var(--orange)" : "var(--text2)" },
-        { key: "history",  label: "History",           value: history.length,  color: "var(--green)" },
+        { key: "history",  label: "History",           value: archive.loaded ? history.length : (archive.counts?.CM ?? 0), color: "var(--green)" },
       ]} />
 
       {tab === "new"      && <NewCM setRecords={setRecords} session={session} deviceTypes={deviceTypes} models={models} cmActions={cmActions} onDone={() => setTab("awaiting")} />}
       {tab === "awaiting" && <CMList records={awaiting} setRecords={setRecords} session={session} mode="awaiting" />}
-      {tab === "history"  && <CMList records={history}  setRecords={setRecords} session={session} mode="history" />}
+      {tab === "history"  && (archive.loaded
+        ? <CMList records={history}  setRecords={setRecords} session={session} mode="history" />
+        : <LoadingNote label="Loading history…" />)}
     </div>
   );
 }
