@@ -530,11 +530,11 @@ async function recordRow(r) {
       entry_date: toIso(r.entryDate),
       exit_date: toIso(r.exitDate),
       exit_by: idOf(r.exitBy),
-      // Inpatient devices: badge number of the person who collected them
-      received_badge: (r.receivedBadge || "").trim() || null,
-      received_name:  (r.receivedName  || "").trim() || null,
-      received_dept:  (r.receivedDept  || "").trim() || null,
-      received_title: (r.receivedTitle || "").trim() || null,
+      // Inpatient devices: who collected them — encrypted like the patient fields
+      received_badge: orNull(await V.seal((r.receivedBadge || "").trim())),
+      received_name:  orNull(await V.seal((r.receivedName  || "").trim())),
+      received_dept:  orNull(await V.seal((r.receivedDept  || "").trim())),
+      received_title: orNull(await V.seal((r.receivedTitle || "").trim())),
       outgoing_at: toIso(r.outgoingAt),
       notes: r.notes || [],
     };
@@ -628,10 +628,10 @@ async function recordFromRow(row, devices) {
       entryDate: row.entry_date || row.created_at,
       exitDate: row.exit_date || "",
       exitBy: row.exit_by ? nameOf(row.exit_by) : "",
-      receivedBadge: row.received_badge || "",
-      receivedName:  row.received_name  || "",
-      receivedDept:  row.received_dept  || "",
-      receivedTitle: row.received_title || "",
+      receivedBadge: (await V.open(row.received_badge)) || "",
+      receivedName:  (await V.open(row.received_name))  || "",
+      receivedDept:  (await V.open(row.received_dept))  || "",
+      receivedTitle: (await V.open(row.received_title)) || "",
       outgoingAt: row.outgoing_at || "",
       notes: row.notes || [],
       createdBy: nameOf(row.created_by),
@@ -949,7 +949,7 @@ export async function loadVaultConfig() {
 /**
  * Set up or change the team passphrase.
  *
- * Every HCC record's MRN, name and phone is read, decrypted with the current
+ * Every HCC record's MRN, name, phone and receiver badge / name / department / job title is read, decrypted with the current
  * key (or taken as is when still plain), encrypted with the new key, and sent
  * together with the new settings in ONE database transaction (vault_apply).
  * Returns the number of records written.
@@ -961,7 +961,7 @@ export async function applyVault(newPassphrase, onProgress = () => {}) {
 
   onProgress("Reading records…");
   const { data, error } = await supabase
-    .from("records").select("id, mrn, patient_name, phone").eq("module", "HCC");
+    .from("records").select("id, mrn, patient_name, phone, received_badge, received_name, received_dept, received_title").eq("module", "HCC");
   if (error) throw error;
 
   const plain = async (v) => {
@@ -979,6 +979,10 @@ export async function applyVault(newPassphrase, onProgress = () => {}) {
       mrn: await enc(await plain(r.mrn)),
       patient_name: await enc(await plain(r.patient_name)),
       phone: await enc(await plain(r.phone)),
+      received_badge: await enc(await plain(r.received_badge)),
+      received_name: await enc(await plain(r.received_name)),
+      received_dept: await enc(await plain(r.received_dept)),
+      received_title: await enc(await plain(r.received_title)),
     });
     if (i % 25 === 0) onProgress(`Encrypting ${i + 1} of ${data.length}…`);
   }
