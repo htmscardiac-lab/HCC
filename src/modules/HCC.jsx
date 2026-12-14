@@ -4,7 +4,7 @@ import BarcodeInput from "../components/BarcodeScanner.jsx";
 import ChecklistRunner from "../components/ChecklistRunner.jsx";
 import { ChecklistViewer } from "./PPM.jsx";
 import { exportHCCList, exportHCCByType } from "../lib/exportRecords.js";
-import { printStickers, STICKER } from "../lib/sticker.js";
+import { printStickers, STICKER, hasDirectPrint, getPrinter, setPrinter, forgetPrinter } from "../lib/sticker.js";
 import DefectiveSection, { useHccConfig, DefectiveReviewModal, ReportViewModal, AttachmentList } from "../components/DefectiveReview.jsx";
 import RosterSection, { useRoster, OnDutyStrip } from "../components/Roster.jsx";
 
@@ -939,6 +939,43 @@ function HandoverModal({ record, onClose, onConfirm }) {
   );
 }
 
+/** Choose the Bluetooth printer by scanning the QR on its lid. */
+function PrinterConnect({ current, onClose, onSave, onForget }) {
+  const [raw, setRaw] = useState("");
+  const [err, setErr] = useState("");
+  const save = (v = raw) => {
+    const mac = setPrinter(v);
+    if (!mac) { setErr("That is not a printer QR. Scan the QR on the printer lid."); return; }
+    onSave(mac);
+  };
+  const onScan = (v) => {
+    setRaw(v); setErr("");
+    // A full printer QR ("##" + 12 characters) is used straight away
+    if (/^#*[0-9A-Fa-f]{12}$/.test(String(v).trim())) save(v);
+  };
+  return (
+    <Modal title="Connect printer" onClose={onClose}
+      footer={<>
+        {current && <button className="btn-ghost" onClick={onForget}>Forget printer</button>}
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-primary" onClick={() => save()}>Save</button>
+      </>}>
+      <div style={{ fontSize: 13, color: "var(--text2)", marginBottom: 12, lineHeight: 1.55 }}>
+        Scan the QR on the printer lid. This phone will then print stickers straight to it.
+        {current && <div style={{ marginTop: 6 }}>Current printer: <b style={{ fontFamily: "var(--mono)" }}>{current}</b></div>}
+      </div>
+      {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label>Printer QR</label>
+        <BarcodeInput value={raw} onChange={onScan} autoFocus formats={["qr_code"]}
+                      title="Scan the printer QR with the camera"
+                      onKeyDown={e => { if (e.key === "Enter") save(); }}
+                      placeholder="Scan the printer QR" />
+      </div>
+    </Modal>
+  );
+}
+
 function OutgoingSection({ records, setRecords, session, deviceTypes, templates, hccConfig, updateDevice }) {
   const [q, setQ] = useState("");
   const [viewCl, setViewCl] = useState(null);
@@ -946,6 +983,11 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
   const [notesId, setNotesId] = useState(null);
   const [runner, setRunner] = useState(null);   // admin re-running a checklist
   const [printHelp, setPrintHelp] = useState(false);
+  const [printerAsk, setPrinterAsk] = useState(null);   // { r, list } waiting for a printer, or {} to change it
+  const [printerMac, setPrinterMac] = useState(getPrinter());
+  const direct = hasDirectPrint();
+  /** Print through the paired printer, asking for its QR the first time. */
+  const doPrint = (r, list) => printStickers(r, list, { onNeedPrinter: () => setPrinterAsk({ r, list }) });
   const [viewReport, setViewReport] = useState(null);   // { record, device }
   const [files, setFiles] = useState(null);             // device with attachments
   const [decide, setDecide] = useState(null);           // admin editing a decision
@@ -1058,6 +1100,12 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
           <span className="info-pill" title="Must match the label size set in Print Service by Honeywell">
             Sticker {STICKER.label}
           </span>
+          {direct && (
+            <button className="btn-ghost btn-sm" onClick={() => setPrinterAsk({})}
+                    title="Scan the QR on the printer lid to choose the printer">
+              <Ic d={D.copy} size={13} /> {printerMac ? "Printer " + printerMac.slice(-5) : "Connect printer"}
+            </button>
+          )}
           <button className="btn-ghost btn-sm" onClick={() => setPrintHelp(true)} title="Printer setup">
             <Ic d={D.warn} size={13} /> Setup
           </button>
@@ -1090,7 +1138,7 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
                 {(r.notes || []).length > 0 && <span className="count-dot">{r.notes.length}</span>}
               </button>
               <button className="btn-blue btn-sm"
-                      onClick={() => printStickers(r, printable(r))}
+                      onClick={() => doPrint(r, printable(r))}
                       disabled={printable(r).length === 0}
                       style={{ opacity: printable(r).length ? 1 : .5 }}
                       title="Print one sticker for every inspected device on this record">
@@ -1156,7 +1204,7 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
                                    onDecide={() => setDecide({ record: r, device: d })} />
                   {d.condition && (
                     <button className="btn-blue btn-sm" title="Print a sticker for this device"
-                            onClick={() => printStickers(r, [d])}>
+                            onClick={() => doPrint(r, [d])}>
                       <Ic d={D.copy} size={12} stroke="#fff" /> Print
                     </button>
                   )}
@@ -1221,6 +1269,18 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
                     onClose={() => setNotesId(null)} />
       )}
 
+      {printerAsk && (
+        <PrinterConnect current={printerMac}
+          onClose={() => setPrinterAsk(null)}
+          onForget={() => { forgetPrinter(); setPrinterMac(""); setPrinterAsk(null); }}
+          onSave={(mac) => {
+            setPrinterMac(mac);
+            const job = printerAsk;
+            setPrinterAsk(null);
+            if (job.r) doPrint(job.r, job.list);
+          }} />
+      )}
+
       {printHelp && (
         <Modal title="Printer setup — one time per phone" onClose={() => setPrintHelp(false)}
           footer={<button className="btn-primary" onClick={() => setPrintHelp(false)}>Got it</button>}>
@@ -1228,6 +1288,10 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
           <SL>Android · Honeywell RP2 / RP4 over Bluetooth</SL>
           <div style={{ marginTop: 12, display: "flex", flexDirection: "column", gap: 11 }}>
             {[
+              ...(direct ? [
+              ["This app prints directly",
+               "Tap Connect printer and scan the QR on the printer lid once. After that, Print sends the sticker straight to the printer — no dialog. If the phone asks to pair, the code is 0000."],
+              ] : []),
               ["Install the print service",
                "From Google Play, install “Print Service by Honeywell”. It acts as the printer driver — Chrome cannot see a Bluetooth printer without it."],
               ["Pair the printer",
@@ -1235,7 +1299,7 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
               ["Turn the service on",
                "Phone Settings → Connections → Printing → enable “Print Service by Honeywell”, then ⋮ → Add printer and select your RP2."],
               ["Set the label size",
-               "In the print service, set the media size to 40 × 12 mm. If it differs, the sticker will be cut in the wrong place."],
+               "In the print service, set the media size to 51 × 32 mm (2 × 1.25 in). If it differs, the sticker will be cut in the wrong place."],
               ["Print",
                "Tap Print on any device here, then pick the RP2 in the print dialog."],
             ].map(([h, d], i) => (
