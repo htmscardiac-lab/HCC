@@ -135,7 +135,7 @@ export function exportPPMList(records, label = "PPM") {
 export function exportHCCList(records, label = "HCC_Archive") {
   const summary = [[
     "MRN", "Patient Name", "Type", "Ward", "Phone",
-    "Entry Date", "Exit Date", "Receiver Badge", "Device No", "HTM/SN", "Device Type", "Model", "Manufacturer",
+    "Entry Date", "Exit Date", "Receiver Badge", "Receiver Name", "Receiver Department", "Receiver Job Title", "Device No", "HTM/SN", "Device Type", "Model", "Manufacturer",
     "Patient Complaint", "Condition", "Error Code", "Hospital Owned", "Issues Found", "Checklist", "Passed", "Failed", "N/A",
     "Return", "Report", "Created By", "Inspected By", "Inspection Date",
     "Completed By", "Edited By", "Notes",
@@ -156,7 +156,7 @@ export function exportHCCList(records, label = "HCC_Archive") {
       const cl = d.checklist || {};
       summary.push([
         r.mrn, r.patientName, r.patientType, r.ward || "", r.phone || "",
-        fmt(r.entryDate), fmt(r.exitDate), r.receivedBadge || "",
+        fmt(r.entryDate), fmt(r.exitDate), r.receivedBadge || "", r.receivedName || "", r.receivedDept || "", r.receivedTitle || "",
         d.deviceNo || "", d.htmSn, d.deviceType, d.model || "", d.manufacturer || "",
         d.complaint || "",
         d.condition || "",
@@ -238,7 +238,7 @@ export function exportHCCByType(records, { from = "", to = "", by = "entry", lab
     }));
 
     const head = [
-      "MRN", "Patient Name", "Patient Type", "Ward", "Phone", "Received", "Archived", "Receiver Badge",
+      "MRN", "Patient Name", "Patient Type", "Ward", "Phone", "Received", "Archived", "Receiver Badge", "Receiver Name", "Receiver Department", "Receiver Job Title",
       "Device No", "HTM/SN", "Model", "Manufacturer", "Patient Complaint", "Condition", "Error Code",
       "Hospital Owned", "Issues Found", "Return", "Report", "Inspected By", "Inspection Date",
       "Checklist", "Passed", "Failed", "N/A", ...labels, "Notes",
@@ -256,7 +256,7 @@ export function exportHCCByType(records, { from = "", to = "", by = "entry", lab
         });
         rows.push([
           r.mrn, r.patientName, r.patientType, r.ward || "", r.phone || "",
-          fmt(r.entryDate), fmt(r.exitDate), r.receivedBadge || "",
+          fmt(r.entryDate), fmt(r.exitDate), r.receivedBadge || "", r.receivedName || "", r.receivedDept || "", r.receivedTitle || "",
           d.deviceNo || "", d.htmSn, d.model || "", d.manufacturer || "",
           d.complaint || "", d.condition || "", cl.errorCode || "",
           d.ownedByHospital === true ? "Yes" : d.ownedByHospital === false ? "No" : "",

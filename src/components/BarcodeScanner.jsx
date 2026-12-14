@@ -25,7 +25,7 @@ const SCAN_INTERVAL_MS = 90;
 const CROP_W = 0.9;
 const CROP_H = 0.72;
 
-export default function BarcodeInput({ value, onChange, placeholder, autoFocus, style }) {
+export default function BarcodeInput({ value, onChange, placeholder, autoFocus, style, formats, inputMode, onKeyDown, onBlur, title }) {
   const [scanOpen, setScanOpen] = useState(false);
   const [supported, setSupported] = useState(false);
   const inputRef = useRef(null);
@@ -52,14 +52,17 @@ export default function BarcodeInput({ value, onChange, placeholder, autoFocus, 
           placeholder={placeholder || "Scan or type…"}
           autoFocus={autoFocus}
           style={{ flex: 1, fontFamily: "var(--mono)" }}
+          inputMode={inputMode}
+          autoComplete="off"
+          onBlur={onBlur}
           // USB scanners send Enter after the code — swallow it so no form submits
-          onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }}
+          onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); onKeyDown?.(e); }}
         />
         <button
           type="button"
           className="btn-ghost btn-sm"
           onClick={() => setScanOpen(true)}
-          title="Scan barcode with camera"
+          title={title || "Scan barcode with camera"}
           style={{ flexShrink: 0, padding: "8px 11px" }}
         >
           <Ic d={D.barcode} size={15} />
@@ -69,6 +72,7 @@ export default function BarcodeInput({ value, onChange, placeholder, autoFocus, 
       {scanOpen && (
         <ScannerModal
           supported={supported}
+          formats={formats}
           onClose={() => setScanOpen(false)}
           onDetected={handleDetected}
         />
@@ -77,7 +81,7 @@ export default function BarcodeInput({ value, onChange, placeholder, autoFocus, 
   );
 }
 
-function ScannerModal({ onClose, onDetected, supported }) {
+function ScannerModal({ onClose, onDetected, supported, formats }) {
   const videoRef  = useRef(null);
   const streamRef = useRef(null);
   const timerRef  = useRef(null);
@@ -102,7 +106,7 @@ function ScannerModal({ onClose, onDetected, supported }) {
         return;
       }
       try {
-        detector = new window.BarcodeDetector({ formats: LINEAR_FORMATS });
+        detector = new window.BarcodeDetector({ formats: formats || LINEAR_FORMATS });
       } catch (e) {
         setErr("Barcode detector could not be initialised. Enter the code manually below.");
         return;

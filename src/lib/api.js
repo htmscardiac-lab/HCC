@@ -532,6 +532,9 @@ async function recordRow(r) {
       exit_by: idOf(r.exitBy),
       // Inpatient devices: badge number of the person who collected them
       received_badge: (r.receivedBadge || "").trim() || null,
+      received_name:  (r.receivedName  || "").trim() || null,
+      received_dept:  (r.receivedDept  || "").trim() || null,
+      received_title: (r.receivedTitle || "").trim() || null,
       outgoing_at: toIso(r.outgoingAt),
       notes: r.notes || [],
     };
@@ -626,6 +629,9 @@ async function recordFromRow(row, devices) {
       exitDate: row.exit_date || "",
       exitBy: row.exit_by ? nameOf(row.exit_by) : "",
       receivedBadge: row.received_badge || "",
+      receivedName:  row.received_name  || "",
+      receivedDept:  row.received_dept  || "",
+      receivedTitle: row.received_title || "",
       outgoingAt: row.outgoing_at || "",
       notes: row.notes || [],
       createdBy: nameOf(row.created_by),

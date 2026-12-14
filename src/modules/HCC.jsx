@@ -90,7 +90,7 @@ function sendBack(setRecords, record, target, session) {
     const next = {
       ...r,
       status: "in_process",          // active again
-      exitDate: "", exitBy: "", receivedBadge: "",
+      exitDate: "", exitBy: "", receivedBadge: "", receivedName: "", receivedDept: "", receivedTitle: "",
       notes: [...(r.notes || []), {
         id: uid(),
         text: `Returned from ${from} to ${to}.`,
@@ -843,13 +843,58 @@ function InProcessSection({ records, setRecords, session, templates, deviceTypes
 }
 
 // ── Outgoing ───────────────────────────────────────────────────────────
+/**
+ * Staff badge QR: "<badge>#<name>#<department>#<job title>#".
+ * Returns null when the text is not in that form.
+ */
+function parseBadgeQr(raw) {
+  if (!raw || !raw.includes("#")) return null;
+  const parts = raw.split("#").map(x => x.trim());
+  const badge = digitsOnly(parts[0] || "");
+  if (!badge) return null;
+  return { badge, name: parts[1] || "", dept: parts[2] || "", title: parts[3] || "" };
+}
+
 /** Inpatient hand-over: the collector's badge number is required to archive. */
 function HandoverModal({ record, onClose, onConfirm }) {
-  const [badge, setBadge] = useState("");
+  const [f, setF] = useState({ badge: "", name: "", dept: "", title: "" });
+  const [raw, setRaw] = useState("");          // badge box text while a scan is being typed in
   const [err, setErr] = useState("");
+  const [scanned, setScanned] = useState(false);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+
+  const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setErr(""); };
+  const applyScan = (text) => {
+    const p = parseBadgeQr(text);
+    if (!p) { setRaw(digitsOnly(text)); set("badge", digitsOnly(text)); return false; }
+    setF(p); setRaw(p.badge); setScanned(true); setErr("");
+    return true;
+  };
+  // A hardware scanner types the QR text a character at a time: wait until it
+  // stops, then split it into its fields. Plain typing keeps digits only.
+  const onBadge = (v) => {
+    clearTimeout(timer.current);
+    if (v.includes("#")) {
+      setRaw(v);
+      timer.current = setTimeout(() => applyScan(v), 150);
+    } else {
+      setRaw(digitsOnly(v)); set("badge", digitsOnly(v));
+    }
+  };
+  const flush = () => { if (raw.includes("#")) { clearTimeout(timer.current); applyScan(raw); } };
+
   const go = () => {
-    if (!badge.trim()) { setErr("Enter the badge number of the person collecting the device(s)."); return; }
-    onConfirm(badge.trim());
+    let cur = f;
+    if (raw.includes("#")) {
+      const p = parseBadgeQr(raw);
+      if (p) { cur = p; setF(p); setRaw(p.badge); }
+    }
+    if (!cur.badge.trim()) { setErr("Enter the badge number of the person collecting the device(s)."); return; }
+    onConfirm({
+      badge: cur.badge.trim(), name: cur.name.trim().slice(0, 120),
+      dept: cur.dept.trim().slice(0, 120), title: cur.title.trim().slice(0, 120),
+    });
   };
   return (
     <Modal title="Hand Over — Inpatient" onClose={onClose}
@@ -867,12 +912,28 @@ function HandoverModal({ record, onClose, onConfirm }) {
         </div>
       </div>
       {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
-      <div className="field" style={{ marginBottom: 0 }}>
+      <div className="field">
         <label>Receiver's Badge Number *</label>
-        <input value={badge} maxLength={40} autoFocus autoComplete="off" style={{ fontFamily: "var(--mono)" }}
-               onChange={e => { setBadge(e.target.value); setErr(""); }}
-               onKeyDown={e => { if (e.key === "Enter") go(); }}
-               placeholder="Badge number of the person collecting" />
+        <BarcodeInput value={raw} onChange={onBadge} autoFocus formats={["qr_code"]}
+                      title="Scan the badge QR with the camera"
+                      onBlur={flush}
+                      onKeyDown={e => { if (e.key === "Enter") { flush(); if (!raw.includes("#")) go(); } }}
+                      placeholder="Scan the badge QR or type the number" />
+        <div style={{ fontSize: 11.5, color: scanned ? "var(--green)" : "var(--text3)", marginTop: 4 }}>
+          {scanned ? "Filled from the badge QR — check the details below." : "Scanning the badge QR fills the fields below."}
+        </div>
+      </div>
+      <div className="field">
+        <label>Name</label>
+        <input value={f.name} maxLength={120} autoComplete="off" onChange={e => set("name", e.target.value)} placeholder="Optional" />
+      </div>
+      <div className="field">
+        <label>Department</label>
+        <input value={f.dept} maxLength={120} autoComplete="off" onChange={e => set("dept", e.target.value)} placeholder="Optional" />
+      </div>
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label>Job Title</label>
+        <input value={f.title} maxLength={120} autoComplete="off" onChange={e => set("title", e.target.value)} placeholder="Optional" />
       </div>
     </Modal>
   );
@@ -978,11 +1039,13 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
     }
     // Inpatient devices are collected by staff: record who took them
     if (rec.patientType === "inpatient") { setHandover(rec); return; }
-    archive(rid, "");
+    archive(rid, null);
   };
-  const archive = (rid, badge) => {
+  const archive = (rid, who) => {
     setRecords(rs => rs.map(r => r.id !== rid ? r : {
-      ...r, status: "archived", exitDate: ts(), exitBy: session.username, receivedBadge: badge,
+      ...r, status: "archived", exitDate: ts(), exitBy: session.username,
+      receivedBadge: who?.badge || "", receivedName: who?.name || "",
+      receivedDept: who?.dept || "", receivedTitle: who?.title || "",
     }));
   };
   const [handover, setHandover] = useState(null);
@@ -1200,7 +1263,7 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
       )}
       {handover && (
         <HandoverModal record={handover} onClose={() => setHandover(null)}
-                       onConfirm={(badge) => { archive(handover.id, badge); setHandover(null); }} />
+                       onConfirm={(who) => { archive(handover.id, who); setHandover(null); }} />
       )}
     </div>
   );
@@ -1396,7 +1459,10 @@ function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, 
             <span className="info-pill">🏁 Exit: {fmt(r.exitDate)}</span>
             <span className="info-pill"><Ic d={D.user} size={11} /> Created: {r.createdBy}</span>
             <span className="info-pill"><Ic d={D.check} size={11} /> Done: {r.exitBy}</span>
-            {r.receivedBadge && <span className="info-pill"><Ic d={D.user} size={11} /> Received by badge {r.receivedBadge}</span>}
+            {r.receivedBadge && <span className="info-pill" title={[r.receivedDept, r.receivedTitle].filter(Boolean).join(" · ")}>
+              <Ic d={D.user} size={11} /> Received by {r.receivedName ? `${r.receivedName} (badge ${r.receivedBadge})` : `badge ${r.receivedBadge}`}
+              {(r.receivedDept || r.receivedTitle) && <> · {[r.receivedDept, r.receivedTitle].filter(Boolean).join(" · ")}</>}
+            </span>}
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
