@@ -90,7 +90,7 @@ function sendBack(setRecords, record, target, session) {
     const next = {
       ...r,
       status: "in_process",          // active again
-      exitDate: "", exitBy: "",
+      exitDate: "", exitBy: "", receivedBadge: "",
       notes: [...(r.notes || []), {
         id: uid(),
         text: `Returned from ${from} to ${to}.`,
@@ -839,6 +839,41 @@ function InProcessSection({ records, setRecords, session, templates, deviceTypes
 }
 
 // ── Outgoing ───────────────────────────────────────────────────────────
+/** Inpatient hand-over: the collector's badge number is required to archive. */
+function HandoverModal({ record, onClose, onConfirm }) {
+  const [badge, setBadge] = useState("");
+  const [err, setErr] = useState("");
+  const go = () => {
+    if (!badge.trim()) { setErr("Enter the badge number of the person collecting the device(s)."); return; }
+    onConfirm(badge.trim());
+  };
+  return (
+    <Modal title="Hand Over — Inpatient" onClose={onClose}
+      footer={<>
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-primary" onClick={go}>
+          <Ic d={D.check} size={13} stroke="#fff" /> Complete &amp; Archive
+        </button>
+      </>}>
+      <div style={{ fontSize: 13, color: "var(--text2)", marginBottom: 14 }}>
+        <b style={{ fontFamily: "var(--mono)", color: "var(--green)" }}>{record.mrn}</b> · {record.patientName || "—"}
+        {record.ward && <> · Ward {record.ward}</>}
+        <div style={{ marginTop: 4, color: "var(--text3)" }}>
+          {record.devices.length} device{record.devices.length === 1 ? "" : "s"}: {record.devices.map(d => d.deviceNo || d.htmSn).join(", ")}
+        </div>
+      </div>
+      {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
+      <div className="field" style={{ marginBottom: 0 }}>
+        <label>Receiver's Badge Number *</label>
+        <input value={badge} maxLength={40} autoFocus autoComplete="off" style={{ fontFamily: "var(--mono)" }}
+               onChange={e => { setBadge(e.target.value); setErr(""); }}
+               onKeyDown={e => { if (e.key === "Enter") go(); }}
+               placeholder="Badge number of the person collecting" />
+      </div>
+    </Modal>
+  );
+}
+
 function OutgoingSection({ records, setRecords, session, deviceTypes, templates, hccConfig, updateDevice }) {
   const [q, setQ] = useState("");
   const [viewCl, setViewCl] = useState(null);
@@ -937,10 +972,16 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
       );
       return;
     }
+    // Inpatient devices are collected by staff: record who took them
+    if (rec.patientType === "inpatient") { setHandover(rec); return; }
+    archive(rid, "");
+  };
+  const archive = (rid, badge) => {
     setRecords(rs => rs.map(r => r.id !== rid ? r : {
-      ...r, status: "archived", exitDate: ts(), exitBy: session.username
+      ...r, status: "archived", exitDate: ts(), exitBy: session.username, receivedBadge: badge,
     }));
   };
+  const [handover, setHandover] = useState(null);
 
   return (
     <div>
@@ -1153,6 +1194,10 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
           </div>
         </Modal>
       )}
+      {handover && (
+        <HandoverModal record={handover} onClose={() => setHandover(null)}
+                       onConfirm={(badge) => { archive(handover.id, badge); setHandover(null); }} />
+      )}
     </div>
   );
 }
@@ -1347,6 +1392,7 @@ function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, 
             <span className="info-pill">🏁 Exit: {fmt(r.exitDate)}</span>
             <span className="info-pill"><Ic d={D.user} size={11} /> Created: {r.createdBy}</span>
             <span className="info-pill"><Ic d={D.check} size={11} /> Done: {r.exitBy}</span>
+            {r.receivedBadge && <span className="info-pill"><Ic d={D.user} size={11} /> Received by badge {r.receivedBadge}</span>}
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
