@@ -2,6 +2,10 @@ package sa.mngha.htms.cardiaclab;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothManager;
+import android.bluetooth.BluetoothSocket;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
@@ -35,6 +39,8 @@ import androidx.core.content.ContextCompat;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.UUID;
 
 /**
  * Cardiac Lab — the HTMS-Cardiac website in an Android app.
@@ -45,6 +51,7 @@ import java.io.OutputStream;
  *  · picking files for attachments,
  *  · saving exported Excel files to Downloads,
  *  · printing stickers and reports through Android printing,
+ *  · printing stickers straight to a Honeywell RP2 over Bluetooth (no dialog),
  *  · a friendly page when there is no connection.
  * The built-in Honeywell scanner needs nothing here: set it to type the code
  * as keyboard input (plus Enter) and it works in the HTM/SN fields.
@@ -56,6 +63,11 @@ public class MainActivity extends AppCompatActivity {
 
     private static final int REQ_CAMERA = 11;
     private static final int REQ_FILES = 12;
+    private static final int REQ_BT = 13;
+
+    /** Standard serial-port profile used by Bluetooth label printers. */
+    private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
+    private String[] pendingBt;             // {mac, data, callbackId} waiting for permission
 
     private WebView web;
     private PermissionRequest pendingPermission;
@@ -199,6 +211,14 @@ public class MainActivity extends AppCompatActivity {
     @Override
     public void onRequestPermissionsResult(int code, @NonNull String[] perms, @NonNull int[] results) {
         super.onRequestPermissionsResult(code, perms, results);
+        if (code == REQ_BT && pendingBt != null) {
+            String[] job = pendingBt;
+            pendingBt = null;
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+                sendToPrinter(job[0], job[1], job[2]);
+            else printDone(job[2], false, "Bluetooth permission was not allowed");
+            return;
+        }
         if (code == REQ_CAMERA && pendingPermission != null) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
                 pendingPermission.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
@@ -263,6 +283,23 @@ public class MainActivity extends AppCompatActivity {
             }
         }
 
+        /** Send label commands (ZPL) straight to a Bluetooth printer. */
+        @JavascriptInterface
+        public void btPrint(String mac, String data, String cbId) {
+            if (mac == null || !BluetoothAdapter.checkBluetoothAddress(mac)) {
+                printDone(cbId == null ? "" : cbId, false, "Printer address is not valid");
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(MainActivity.this,
+                    Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                pendingBt = new String[]{mac, data, cbId};
+                runOnUiThread(() -> ActivityCompat.requestPermissions(MainActivity.this,
+                    new String[]{Manifest.permission.BLUETOOTH_CONNECT}, REQ_BT));
+                return;
+            }
+            sendToPrinter(mac, data, cbId);
+        }
+
         /** Print a page (stickers, reports) through Android printing. */
         @JavascriptInterface
         public void printHtml(String html) {
@@ -281,6 +318,46 @@ public class MainActivity extends AppCompatActivity {
                 printView.loadDataWithBaseURL(SITE, html, "text/html", "utf-8", null);
             });
         }
+    }
+
+    // ── Direct Bluetooth printing ─────────────────────────────────────────
+    @SuppressLint("MissingPermission")
+    private void sendToPrinter(String mac, String data, String cbId) {
+        new Thread(() -> {
+            BluetoothSocket sock = null;
+            try {
+                BluetoothManager bm = (BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                BluetoothAdapter ad = bm == null ? null : bm.getAdapter();
+                if (ad == null) throw new Exception("This phone has no Bluetooth");
+                if (!ad.isEnabled()) throw new Exception("Bluetooth is off — turn it on and try again");
+                BluetoothDevice dev = ad.getRemoteDevice(mac);
+                try {
+                    sock = dev.createRfcommSocketToServiceRecord(SPP);
+                    sock.connect();
+                } catch (Exception first) {
+                    try { if (sock != null) sock.close(); } catch (Exception ignored) {}
+                    sock = dev.createInsecureRfcommSocketToServiceRecord(SPP);
+                    sock.connect();
+                }
+                OutputStream os = sock.getOutputStream();
+                os.write(data.getBytes(StandardCharsets.UTF_8));
+                os.flush();
+                Thread.sleep(600);          // let the last bytes leave before closing
+                printDone(cbId, true, "");
+            } catch (Exception e) {
+                String m = e.getMessage();
+                printDone(cbId, false, m == null || m.isEmpty() ? "printer not reachable" : m);
+            } finally {
+                try { if (sock != null) sock.close(); } catch (Exception ignored) {}
+            }
+        }).start();
+    }
+
+    private void printDone(String cbId, boolean ok, String msg) {
+        String safeId = cbId.replaceAll("[^A-Za-z0-9_]", "");
+        String safeMsg = msg.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+        runOnUiThread(() -> web.evaluateJavascript(
+            "window.__hccPrintDone&&window.__hccPrintDone('" + safeId + "'," + ok + ",'" + safeMsg + "')", null));
     }
 
     private void toast(String msg) {
