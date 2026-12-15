@@ -370,7 +370,7 @@ export default function App() {
           {!loaded && <LoadingBar />}
           {module === "HCC" && (
             <HCC records={records} setRecords={setRecords} session={session}
-                 deviceTypes={dtypes.HCC} templates={templates} users={users}
+                 deviceTypes={dtypes.HCC} templates={templates} users={users} cmActions={cmActions}
                  archive={{ ...archive, request: requestArchive }} />
           )}
           {module === "PPM" && (

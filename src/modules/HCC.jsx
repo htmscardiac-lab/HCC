@@ -6,6 +6,7 @@ import { ChecklistViewer } from "./PPM.jsx";
 import { exportHCCList, exportHCCByType } from "../lib/exportRecords.js";
 import { printStickers, STICKER, hasDirectPrint, getPrinter, setPrinter, forgetPrinter } from "../lib/sticker.js";
 import DefectiveSection, { useHccConfig, DefectiveReviewModal, ReportViewModal, AttachmentList } from "../components/DefectiveReview.jsx";
+import { workingReportOf } from "../lib/hccReport.js";
 import RosterSection, { useRoster, OnDutyStrip } from "../components/Roster.jsx";
 
 const OVERDUE_H = 2;           // In Process: warn after two hours
@@ -21,8 +22,9 @@ const digitsOnly = (v) => String(v || "")
  * HCC v2 — every device has its own stage, but a patient's devices always
  * stay together under ONE record:
  *
- *   in_process ──working──▶ outgoing
+ *   in_process ──working──▶ outgoing            (working-device report issued)
  *              └─defective─▶ defective_review ──admin decision──▶ outgoing
+ *                                   └─corrective action (CM work order)─▶ in_process
  *
  * A record appears in every tab where it has devices (showing only those
  * devices), and is archived once ALL its devices are in Outgoing with Return
@@ -62,10 +64,16 @@ function duplicateProblem(devices, hccRecords, exceptRecordId = null) {
   return "";
 }
 
-/** Where an inspection result sends a device. */
-const routed = (d, condition) => condition === "working"
-  ? { ...d, condition, stage: "outgoing", outgoingAt: ts() }
-  : { ...d, condition, stage: "defective_review", outgoingAt: "" };
+/**
+ * Where an inspection result sends a device.
+ * A WORKING result gets its working-device report. The database issues the
+ * real one (schema v11); this copy only shows it until the next reload.
+ */
+const routed = (d, condition, sig) => condition === "working"
+  ? { ...d, condition, stage: "outgoing", outgoingAt: ts(),
+      workingReport: d.condition === "working" && d.workingReport ? d.workingReport
+        : { issuedBy: sig?.name || null, issuedByUsername: sig?.username || null, issuedAt: ts() } }
+  : { ...d, condition, stage: "defective_review", outgoingAt: "", workingReport: null };
 
 /** When the record's first device reached Outgoing (for the 1-day warning). */
 const outgoingSince = (r) => {
@@ -315,6 +323,12 @@ function DI({ d }) {
       <div style={{ fontSize: 12, color: "var(--text3)", fontWeight: 500 }}>
         {d.deviceType}
         {d.model && <span style={{ fontFamily: "var(--mono)" }}> · {d.model}</span>}
+        {(d.correctiveActions || []).length > 0 && (
+          <span className="badge badge-purple" style={{ marginLeft: 6 }}
+                title={(d.correctiveActions || []).map(c => `${fmt(c.at)} · ${c.byName || c.by}: ${c.foundProblem}`).join("\n")}>
+            Repaired{d.correctiveActions.length > 1 ? " ×" + d.correctiveActions.length : ""}
+          </span>
+        )}
       </div>
       {d.complaint && (
         <div dir="auto" style={{ fontSize: 12, color: "var(--text2)", marginTop: 3, textAlign: "start" }}>
@@ -341,8 +355,9 @@ function DecisionButtons({ d, isAdmin, onReport, onFiles, onDecide }) {
   const hasDecision = d.report || d.ownedByHospital === true;
   return (
     <>
-      {d.report && (
-        <button className="btn-ghost btn-sm" onClick={onReport} title="View or print the defective-device report">
+      {(d.report || workingReportOf(d)) && (
+        <button className="btn-ghost btn-sm" onClick={onReport}
+                title={d.report ? "View or print the defective-device report" : "View or print the working-device report"}>
           <Ic d={D.text} size={12} /> Report
         </button>
       )}
@@ -434,7 +449,7 @@ function NotesModal({ record, session, onAdd, onDelete, onClose }) {
 }
 
 // ── HCC root ───────────────────────────────────────────────────────────
-export default function HCC({ records, setRecords, session, deviceTypes, templates, users = [], archive = ARCHIVE_ALL }) {
+export default function HCC({ records, setRecords, session, deviceTypes, templates, users = [], cmActions = [], archive = ARCHIVE_ALL }) {
   const [tab, setTab] = useState("incoming");
   // The archive is fetched the first time its page is opened
   useEffect(() => { if (tab === "archive" && !archive.loaded) archive.request(); }, [tab, archive.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -457,6 +472,23 @@ export default function HCC({ records, setRecords, session, deviceTypes, templat
       ...r, devices: r.devices.map(d => d.id !== did ? d : { ...d, ...patch }),
     }));
 
+  /**
+   * Corrective action from Defective Review: add the CM work order and send
+   * the device back to In Process, with a note on the record.
+   */
+  const correctiveAction = (rid, did, cm, patch) =>
+    setRecords(rs => [cm, ...rs.map(r => r.id !== rid ? r : {
+      ...r,
+      status: "in_process",
+      devices: r.devices.map(d => d.id !== did ? d : { ...d, ...patch }),
+      notes: [...(r.notes || []), {
+        id: uid(),
+        text: `Corrective action on ${(r.devices.find(d => d.id === did) || {}).htmSn || "device"} — ` +
+              `recorded as a CM work order; sent back to In Process for re-inspection.`,
+        by: session.username, at: ts(), system: true,
+      }],
+    })]);
+
   // One row of cards: each shows its number and opens its page
   const navCards = [
     { key: "incoming",   label: "Incoming",         icon: D.inbox },
@@ -476,9 +508,12 @@ export default function HCC({ records, setRecords, session, deviceTypes, templat
       <NavCards items={navCards} active={tab} onPick={setTab} />
 
       {tab === "incoming"   && <IncomingSection   setRecords={setRecords} session={session} deviceTypes={deviceTypes} />}
-      {tab === "in_process" && <InProcessSection  records={inProcess} setRecords={setRecords} session={session} templates={templates} deviceTypes={deviceTypes} />}
+      {tab === "in_process" && <InProcessSection  records={inProcess} setRecords={setRecords} session={session} templates={templates} deviceTypes={deviceTypes}
+                                                  signatory={hccConfig?.template?.workingSignatory} />}
       {tab === "defective"  && <DefectiveSection  records={defective} stageOf={stageOf} session={session} config={hccConfig}
-                                                  reloadConfig={reloadHccConfig} deviceTypes={deviceTypes} updateDevice={updateDevice} />}
+                                                  reloadConfig={reloadHccConfig} deviceTypes={deviceTypes} updateDevice={updateDevice}
+                                                  users={users} cmActions={cmActions}
+                                                  correctiveAction={session.role === "admin" ? correctiveAction : undefined} />}
       {tab === "outgoing"   && <OutgoingSection   records={outgoing}  setRecords={setRecords} session={session} deviceTypes={deviceTypes} templates={templates}
                                                   hccConfig={hccConfig} updateDevice={updateDevice} />}
       {tab === "archive"    && (archive.loaded
@@ -648,7 +683,42 @@ function IncomingSection({ setRecords, session, deviceTypes }) {
 }
 
 // ── In Process — with checklist ────────────────────────────────────────
-function InProcessSection({ records, setRecords, session, templates, deviceTypes }) {
+/** Asks for the manufacturer and model before a device is inspected. */
+function DeviceDetailsGate({ device, onSave, onClose }) {
+  const [mfr, setMfr] = useState(device.manufacturer || "");
+  const [model, setModel] = useState(device.model || "");
+  const [err, setErr] = useState("");
+  const save = () => {
+    if (!mfr.trim() || !model.trim()) { setErr("Enter both the manufacturer and the model."); return; }
+    onSave(mfr.trim(), model.trim());
+  };
+  return (
+    <Modal title={`Device details — ${device.htmSn}`} onClose={onClose}
+      footer={<>
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-primary" onClick={save}><Ic d={D.check} size={13} stroke="#fff" /> Save & continue</button>
+      </>}>
+      <div style={{ fontSize: 13, color: "var(--text2)", marginBottom: 12 }}>
+        The manufacturer and model appear on the device report, so they are needed before the inspection.
+      </div>
+      {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
+      <div className="grid-2">
+        <div className="field"><label>Manufacturer *</label>
+          <input value={mfr} maxLength={80} autoFocus onChange={e => { setMfr(e.target.value); setErr(""); }} /></div>
+        <div className="field"><label>Model *</label>
+          <input value={model} maxLength={80} onChange={e => { setModel(e.target.value); setErr(""); }}
+                 onKeyDown={e => { if (e.key === "Enter") save(); }} /></div>
+      </div>
+    </Modal>
+  );
+}
+
+function InProcessSection({ records, setRecords, session, templates, deviceTypes, signatory }) {
+  // Manufacturer and model are required before a device is inspected
+  const [needDetails, setNeedDetails] = useState(null);   // { recordId, device, then }
+  const hasDetails = (d) => !!(d.manufacturer?.trim() && d.model?.trim());
+  const withDetails = (recordId, device, then) =>
+    hasDetails(device) ? then(device) : setNeedDetails({ recordId, device, then });
   const [q, setQ] = useState("");
   const [runner, setRunner] = useState(null); // { recordId, device, template }
   const [viewCl, setViewCl] = useState(null);
@@ -669,7 +739,8 @@ function InProcessSection({ records, setRecords, session, templates, deviceTypes
   const findTemplate = (deviceType) =>
     templates.find(t => t.module === "HCC" && t.deviceType === deviceType) || null;
 
-  const startChecklist = (recordId, device) => {
+  const startChecklist = (recordId, device) => withDetails(recordId, device, (dev) => runChecklist(recordId, dev));
+  const runChecklist = (recordId, device) => {
     const tpl = findTemplate(device.deviceType);
     if (!tpl) {
       window.alert(
@@ -699,7 +770,7 @@ function InProcessSection({ records, setRecords, session, templates, deviceTypes
           checklist: reviseChecklist(d.checklist, result, template, session),
           inspectionDate: ts(),
           inspectedBy: session.username
-        }, condition))
+        }, condition, signatory))
       };
     }));
     setRunner(null);
@@ -707,13 +778,15 @@ function InProcessSection({ records, setRecords, session, templates, deviceTypes
 
   // Manual override (admin only) — in case no template exists
   const setCondition = (rid, did, condition) => {
+    const dev = records.find(r => r.id === rid)?.devices.find(d => d.id === did);
+    if (dev && !hasDetails(dev)) { withDetails(rid, dev, () => setCondition(rid, did, condition)); return; }
     setRecords(rs => rs.map(r => r.id !== rid ? r : {
       ...r,
       devices: r.devices.map(d => d.id !== did ? d : routed({
         ...d,
         inspectionDate: ts(),
         inspectedBy: session.username
-      }, condition))
+      }, condition, signatory))
     }));
   };
 
@@ -789,7 +862,7 @@ function InProcessSection({ records, setRecords, session, templates, deviceTypes
                       {session.role === "admin" && (
                         <button className="btn-ghost btn-sm" title="Send on using the current result"
                                 onClick={() => setRecords(rs => rs.map(x => x.id !== r.id ? x : {
-                                  ...x, devices: x.devices.map(y => y.id !== d.id ? y : routed(y, y.condition)),
+                                  ...x, devices: x.devices.map(y => y.id !== d.id ? y : routed(y, y.condition, signatory)),
                                 }))}>
                           Send on <Ic d={D.arrow} size={12} />
                         </button>
@@ -820,6 +893,18 @@ function InProcessSection({ records, setRecords, session, templates, deviceTypes
           </div>
         );
       })}
+
+      {needDetails && (
+        <DeviceDetailsGate device={needDetails.device} onClose={() => setNeedDetails(null)}
+          onSave={(manufacturer, model) => {
+            const { recordId, device, then } = needDetails;
+            setRecords(rs => rs.map(r => r.id !== recordId ? r : {
+              ...r, devices: r.devices.map(d => d.id !== device.id ? d : { ...d, manufacturer, model }),
+            }));
+            setNeedDetails(null);
+            then({ ...device, manufacturer, model });
+          }} />
+      )}
 
       {runner && (
         <ChecklistRunner
@@ -1231,7 +1316,8 @@ function OutgoingSection({ records, setRecords, session, deviceTypes, templates,
 
       {viewReport && (
         <ReportViewModal record={viewReport.record} device={viewReport.device} template={hccConfig?.template}
-                         onEdit={isAdmin ? () => { setDecide(viewReport); setViewReport(null); } : null}
+                         report={viewReport.device.report ? undefined : workingReportOf(viewReport.device)}
+                         onEdit={isAdmin && viewReport.device.report ? () => { setDecide(viewReport); setViewReport(null); } : null}
                          onClose={() => setViewReport(null)} />
       )}
       {files && (
@@ -1557,7 +1643,8 @@ function ArchiveSection({ records, setRecords, session, deviceTypes, hccConfig, 
       )}
       {viewReport && (
         <ReportViewModal record={viewReport.record} device={viewReport.device} template={hccConfig?.template}
-                         onEdit={isAdmin ? () => { setDecide(viewReport); setViewReport(null); } : null}
+                         report={viewReport.device.report ? undefined : workingReportOf(viewReport.device)}
+                         onEdit={isAdmin && viewReport.device.report ? () => { setDecide(viewReport); setViewReport(null); } : null}
                          onClose={() => setViewReport(null)} />
       )}
       {files && (

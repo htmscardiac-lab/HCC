@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { Ic, D, Modal, Empty, SH, SL, SearchBar, fmt, ts } from "../lib/utils.jsx";
+import { Ic, D, Modal, Empty, SH, SL, SearchBar, fmt, ts, uid } from "../lib/utils.jsx";
 import { friendlyError } from "../lib/supabase.js";
 import * as api from "../lib/api.js";
 import { DEFAULT_TEMPLATE, withDefaults, reportHtml, printReport } from "../lib/hccReport.js";
@@ -17,6 +17,11 @@ import { ChecklistViewer } from "../modules/PPM.jsx";
  *           admin-editable lists per device type + a common list), the
  *           patient's complaint, the error code, optionally the checklist
  *           results → preview → save → Outgoing (Report ticked)
+ *
+ *   Or, before that decision: Corrective action — the admin records the
+ *   repair with the same fields as a CM work order. The work order is added
+ *   to the CM module (Awaiting Transfer) and the device goes back to In
+ *   Process to be inspected again.
  *
  * Only the report DATA is saved; the PDF is produced on request.
  */
@@ -48,17 +53,18 @@ export function ReportPreview({ record, device, template, report, height = "62vh
 }
 
 /** View a saved report, with print / PDF. */
-export function ReportViewModal({ record, device, template, onEdit, onClose }) {
+export function ReportViewModal({ record, device, template, report, onEdit, onClose }) {
+  const data = report || device.report || {};
   return (
     <Modal title={`Report — ${device.deviceNo || device.htmSn}`} onClose={onClose} wide
       footer={<>
         {onEdit && <button className="btn-ghost" onClick={onEdit}><Ic d={D.pencil} size={13} /> Edit report</button>}
         <button className="btn-ghost" onClick={onClose}>Close</button>
-        <button className="btn-primary" onClick={() => printReport(record, device, template)}>
+        <button className="btn-primary" onClick={() => printReport(record, device, template, data)}>
           <Ic d={D.copy} size={13} stroke="#fff" /> Print / Save PDF
         </button>
       </>}>
-      <ReportPreview record={record} device={device} template={template} />
+      <ReportPreview record={record} device={device} template={template} report={data} />
     </Modal>
   );
 }
@@ -100,7 +106,9 @@ export function AttachmentList({ items = [], onRemove }) {
  * mode "review" — first decision; saving moves the device to Outgoing.
  * mode "edit"   — change a saved report / attachments; the stage is kept.
  */
-export function DefectiveReviewModal({ record, device, session, config, mode = "review", onSave, onClose }) {
+const blankPart = () => ({ id: uid(), partNo: "", description: "", qty: "" });
+
+export function DefectiveReviewModal({ record, device, session, config, mode = "review", cmActions = [], onSave, onCorrective, onClose }) {
   const template = withDefaults(config?.template);
   const typeIssues = (config?.issues?.byType?.[device.deviceType] || []).map(i => i.name);
   const commonIssues = (config?.issues?.common || []).map(i => i.name).filter(n => !typeIssues.includes(n));
@@ -114,7 +122,21 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
   const [detailsOk, setDetailsOk] = useState(mode === "edit");
   const dev = { ...device, manufacturer: mfr.trim(), model: model.trim() };
 
-  const [owned, setOwned] = useState(device.ownedByHospital);           // null | true | false
+  const [owned, setOwned] = useState(device.ownedByHospital);           // null | true | false | "repair"
+  const repair = owned === "repair";
+  // Corrective action — the same fields as a CM work order
+  const [reported, setReported] = useState(device.complaint || "");
+  const [found, setFound] = useState("");
+  const [details, setDetails] = useState("");
+  const [action, setAction] = useState(cmActions[0] || "");
+  const [parts, setParts] = useState([blankPart()]);
+  const updPart = (id, k, v) => setParts(ps => {
+    const next = ps.map(p => p.id === id ? { ...p, [k]: v } : p);
+    const last = next[next.length - 1];
+    if (last.partNo.trim() || last.description.trim() || String(last.qty).trim()) next.push(blankPart());
+    return next;
+  });
+  const removePart = (id) => setParts(ps => { const n = ps.filter(p => p.id !== id); return n.length ? n : [blankPart()]; });
   const [attachments, setAttachments] = useState(device.attachments || []);
   const uploadedNow = useRef([]);                                        // removed again on Cancel
   const [uploading, setUploading] = useState(false);
@@ -188,8 +210,50 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
     return "";
   };
 
+  const saveRepair = async () => {
+    setErr("");
+    if (!mfr.trim() || !model.trim()) { setErr("Enter the manufacturer and model."); return; }
+    if (!reported.trim()) { setErr("Problem reported is required."); return; }
+    if (!found.trim())    { setErr("Problem found is required."); return; }
+    if (!details.trim())  { setErr("Inspection & repair details are required."); return; }
+    const usedParts = parts.filter(p => p.partNo.trim() || p.description.trim() || String(p.qty).trim());
+    if (usedParts.some(p => !p.partNo.trim() || !p.description.trim() || !String(p.qty).trim())) {
+      setErr("Every parts row must have a part number, description and quantity — or be left completely empty.");
+      return;
+    }
+    const at = ts();
+    const cm = {
+      id: uid(), module: "CM",
+      htmSn: device.htmSn,
+      deviceType: device.deviceType, model: model.trim(), manufacturer: mfr.trim(),
+      location: record.ward || "Home Care",
+      reportedProblem: reported.trim(),
+      foundProblem: found.trim(),
+      inspectionDetails: details.trim(),
+      actionTaken: action,
+      parts: usedParts.map(p => ({ ...p, qty: String(p.qty).trim() })),
+      performedBy: session.username,
+      performedAt: at,
+    };
+    // Back to In Process for a new inspection; the earlier checklist is kept
+    // and becomes a revision when the checklist is run again.
+    const patch = {
+      manufacturer: mfr.trim(), model: model.trim(),
+      stage: "in_process", condition: "", outgoingAt: "",
+      correctiveActions: [...(device.correctiveActions || []), {
+        cmId: cm.id, at, by: session.username, byName: session.name,
+        foundProblem: cm.foundProblem, actionTaken: cm.actionTaken,
+      }],
+    };
+    setSaving(true);
+    try { await onCorrective(cm, patch); onClose(); }
+    catch (e) { setErr(friendlyError(e)); }
+    finally { setSaving(false); }
+  };
+
   const save = async () => {
     setErr("");
+    if (repair) return saveRepair();
     if (owned === null || owned === undefined) { setErr("Answer whether the device is owned by the hospital."); return; }
     let patch;
     if (owned) {
@@ -224,6 +288,12 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
         {owned === false && step === "preview" && (
           <button className="btn-ghost" onClick={() => setStep("form")}><Ic d={D.arrowL} size={13} /> Back to edit</button>
         )}
+        {repair && (
+          <button className="btn-primary" onClick={save} disabled={saving}>
+            <Ic d={D.check} size={13} stroke="#fff" />
+            {saving ? "Saving…" : "Save & send to In Process"}
+          </button>
+        )}
         {(owned === true || (owned === false && step === "preview")) && (
           <button className="btn-primary" onClick={save} disabled={saving || uploading}>
             <Ic d={D.check} size={13} stroke="#fff" />
@@ -243,6 +313,20 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
       </div>
 
       {step === "form" && (<>
+        {mode === "review" && onCorrective && (<>
+          <SL>Repair the device first?</SL>
+          <div style={{ display: "flex", gap: 10, margin: "10px 0 6px" }}>
+            <button onClick={() => { setOwned(repair ? null : "repair"); setErr(""); }}
+                    className={repair ? "btn-primary" : "btn-ghost"} style={{ flex: 1, justifyContent: "center" }}>
+              {repair ? <Ic d={D.check} size={13} stroke="#fff" /> : <Ic d={D.wrench} size={13} />} Corrective action — repair, then inspect again
+            </button>
+          </div>
+          <div style={{ fontSize: 11.5, color: "var(--text3)", marginBottom: 16 }}>
+            Recorded as a CM work order (Awaiting Transfer). The device goes back to In Process for a new checklist.
+          </div>
+        </>)}
+
+        {!repair && (<>
         <SL>Is this device owned by the hospital (MNGHA Health Affairs)?</SL>
         <div style={{ display: "flex", gap: 10, margin: "10px 0 18px" }}>
           {[[true, "Yes — hospital owned"], [false, "No — not owned by the hospital"]].map(([v, l]) => (
@@ -347,6 +431,59 @@ export function DefectiveReviewModal({ record, device, session, config, mode = "
           <p style={{ fontSize: 11.5, color: "var(--text3)" }}>
             Issued by <strong>{session.name}</strong>. Only the report details are saved — the PDF is produced when you print it.
           </p>
+        </>)}
+        </>)}
+
+        {repair && (<>
+          <SL>Device details</SL>
+          <div className="grid-2" style={{ margin: "10px 0 14px" }}>
+            <div className="field"><label>Manufacturer *</label>
+              <input value={mfr} maxLength={80} onChange={e => { setMfr(e.target.value); setErr(""); }} /></div>
+            <div className="field"><label>Model *</label>
+              <input value={model} maxLength={80} onChange={e => { setModel(e.target.value); setErr(""); }} /></div>
+          </div>
+
+          <SL>Problem description</SL>
+          <div className="grid-2" style={{ marginTop: 10 }}>
+            <div className="field">
+              <label>Problem reported by user *</label>
+              <textarea value={reported} maxLength={4000} dir="auto" onChange={e => setReported(e.target.value)}
+                        placeholder="What the patient or department reported…" style={{ minHeight: 90 }} />
+            </div>
+            <div className="field">
+              <label>Problem found by engineer *</label>
+              <textarea value={found} maxLength={4000} dir="auto" onChange={e => setFound(e.target.value)}
+                        placeholder="The actual fault identified…" style={{ minHeight: 90 }} />
+            </div>
+          </div>
+
+          <SL>Inspection & repair details</SL>
+          <div className="field" style={{ marginTop: 10 }}>
+            <label>Full details *</label>
+            <textarea value={details} maxLength={8000} dir="auto" onChange={e => setDetails(e.target.value)}
+                      placeholder="The inspection performed, tests carried out, root cause, corrective action taken, results and recommendations…"
+                      style={{ minHeight: 150, lineHeight: 1.6 }} />
+          </div>
+          <div className="field" style={{ maxWidth: 320 }}>
+            <label>Action taken</label>
+            <select value={action} onChange={e => setAction(e.target.value)}>
+              {cmActions.length === 0 && <option value="">—</option>}
+              {cmActions.map(a => <option key={a} value={a}>{a}</option>)}
+            </select>
+          </div>
+
+          <SL>Parts replaced</SL>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6, margin: "10px 0 6px" }}>
+            {parts.map(p => (
+              <div key={p.id} style={{ display: "grid", gridTemplateColumns: "1fr 2fr 70px auto", gap: 6 }}>
+                <input value={p.partNo} maxLength={80} placeholder="Part No." onChange={e => updPart(p.id, "partNo", e.target.value)} />
+                <input value={p.description} maxLength={200} placeholder="Description" dir="auto" onChange={e => updPart(p.id, "description", e.target.value)} />
+                <input value={p.qty} maxLength={6} placeholder="Qty" inputMode="numeric" onChange={e => updPart(p.id, "qty", e.target.value)} />
+                <button className="btn-danger btn-sm" onClick={() => removePart(p.id)} title="Remove row"><Ic d={D.trash} size={11} /></button>
+              </div>
+            ))}
+          </div>
+          <p style={{ fontSize: 11.5, color: "var(--text3)" }}>Leave the parts empty if none were used.</p>
         </>)}
       </>)}
 
@@ -479,9 +616,11 @@ const SAMPLE_DEVICE = {
   htmSn: "SN-0000000", inspectionDate: new Date().toISOString(), checklist: null,
 };
 
-export function TemplateModal({ config, session, onSaved, onClose }) {
+export function TemplateModal({ config, session, users = [], onSaved, onClose }) {
   const [t, setT] = useState(() => withDefaults(config?.template));
   const [view, setView] = useState("edit");
+  const [sample, setSample] = useState("defective");
+  const admins = users.filter(u => u.role === "admin" && u.isActive !== false);
   const [err, setErr] = useState("");
   const [saving, setSaving] = useState(false);
   const set = (k, v) => setT(x => ({ ...x, [k]: v }));
@@ -510,7 +649,7 @@ export function TemplateModal({ config, session, onSaved, onClose }) {
   return (
     <Modal title="Report Template" onClose={onClose} wide
       footer={<>
-        <button className="btn-ghost" onClick={() => { if (window.confirm("Reset every field to the default wording?")) setT({ ...DEFAULT_TEMPLATE }); }}>Reset to default</button>
+        <button className="btn-ghost" onClick={() => { if (window.confirm("Reset every field to the default wording?")) setT({ ...DEFAULT_TEMPLATE, workingSignatory: t.workingSignatory }); }}>Reset to default</button>
         <button className="btn-ghost" onClick={onClose}>Cancel</button>
         <button className="btn-primary" onClick={save} disabled={saving}><Ic d={D.save} size={13} stroke="#fff" /> {saving ? "Saving…" : "Save template"}</button>
       </>}>
@@ -539,17 +678,49 @@ export function TemplateModal({ config, session, onSaved, onClose }) {
           Changes apply to every report printed from now on, including reports issued earlier.
           Whether the checklist results appear is chosen for each report when it is written.
         </p>
+
+        <div style={{ borderTop: "1px solid var(--border)", margin: "16px 0 12px" }} />
+        <SL>Working-device report</SL>
+        <p style={{ fontSize: 11.5, color: "var(--text3)", margin: "6px 0 10px" }}>
+          Issued automatically for every device whose result is WORKING, with the patient complaint and the checklist results.
+        </p>
+        {text("workingTitle", "Report title")}
+        {text("workingStatement", "Statement under the complaint", true)}
+        <div className="field">
+          <label>Issued by (administrator)</label>
+          <select value={t.workingSignatory?.username || ""}
+                  onChange={e => {
+                    const u = admins.find(a => a.username === e.target.value);
+                    set("workingSignatory", u ? { username: u.username, name: u.name } : null);
+                  }}
+                  style={!t.workingSignatory ? { borderColor: "var(--orange)" } : undefined}>
+            <option value="">Choose an administrator…</option>
+            {admins.map(a => <option key={a.username} value={a.username}>{a.name || a.username}</option>)}
+          </select>
+          <div style={{ fontSize: 11.5, color: "var(--text3)", marginTop: 4 }}>
+            Fixed on each report when it is issued. Changing it affects new reports only — earlier reports keep the name they were issued with.
+          </div>
+        </div>
       </>)}
 
-      {view === "preview" && (
-        <ReportPreview record={SAMPLE_RECORD} device={{ ...SAMPLE_DEVICE, report: sampleReport }} template={t} report={sampleReport} />
-      )}
+      {view === "preview" && (<>
+        <div style={{ display: "flex", gap: 6, marginBottom: 10 }}>
+          {[["defective", "Defective report"], ["working", "Working report"]].map(([k, l]) => (
+            <button key={k} className={sample === k ? "btn-primary btn-sm" : "btn-ghost btn-sm"} onClick={() => setSample(k)}>{l}</button>
+          ))}
+        </div>
+        {sample === "defective"
+          ? <ReportPreview record={SAMPLE_RECORD} device={{ ...SAMPLE_DEVICE, report: sampleReport }} template={t} report={sampleReport} />
+          : <ReportPreview record={SAMPLE_RECORD} device={SAMPLE_DEVICE} template={t}
+                           report={{ kind: "working", issuedBy: t.workingSignatory?.name || "—", issuedAt: new Date().toISOString() }} />}
+      </>)}
     </Modal>
   );
 }
 
 // ── The Defective Review tab ───────────────────────────────────────────
-export default function DefectiveSection({ records, stageOf, session, config, reloadConfig, deviceTypes, updateDevice }) {
+export default function DefectiveSection({ records, stageOf, session, config, reloadConfig, deviceTypes, updateDevice,
+                                          users = [], cmActions = [], correctiveAction }) {
   const isAdmin = session.role === "admin";
   const [q, setQ] = useState("");
   const [viewCl, setViewCl] = useState(null);
@@ -568,7 +739,7 @@ export default function DefectiveSection({ records, stageOf, session, config, re
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12, flexWrap: "wrap" }}>
         <SH title="Defective Review" sub={isAdmin
-          ? "Decide on each defective device: hospital-owned (attach files) or not (issue a report)"
+          ? "Repair a defective device (corrective action), or decide: hospital-owned (attach files) or not (issue a report)"
           : "Defective devices waiting for the administrator's decision"} />
         {isAdmin && (
           <div style={{ display: "flex", gap: 8 }}>
@@ -581,6 +752,12 @@ export default function DefectiveSection({ records, stageOf, session, config, re
           </div>
         )}
       </div>
+
+      {isAdmin && config && !config.missing && !config.template?.workingSignatory && (
+        <div className="alert alert-warn"><Ic d={D.warn} size={14} />
+          Working-device reports have no administrator name yet. Choose one in Report Template → Working-device report.
+        </div>
+      )}
 
       {config?.missing && (
         <div className="alert alert-warn"><Ic d={D.warn} size={14} />
@@ -642,11 +819,13 @@ export default function DefectiveSection({ records, stageOf, session, config, re
       {viewCl && <ChecklistViewer record={viewCl} onClose={() => setViewCl(null)} />}
       {review && (
         <DefectiveReviewModal record={review.record} device={review.device} session={session} config={config}
+                              cmActions={cmActions}
                               onSave={(patch) => updateDevice(review.record.id, review.device.id, patch)}
+                              onCorrective={correctiveAction ? (cm, patch) => correctiveAction(review.record.id, review.device.id, cm, patch) : undefined}
                               onClose={() => setReview(null)} />
       )}
       {lists && <FaultyPartsModal config={config} deviceTypes={deviceTypes} onChanged={reloadConfig} onClose={() => setLists(false)} />}
-      {tpl && <TemplateModal config={config} session={session} onSaved={reloadConfig} onClose={() => setTpl(false)} />}
+      {tpl && <TemplateModal config={config} session={session} users={users} onSaved={reloadConfig} onClose={() => setTpl(false)} />}
     </div>
   );
 }

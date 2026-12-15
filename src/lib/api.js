@@ -592,6 +592,9 @@ const deviceRow = (d, recordId, i) => ({
   attachments: d.attachments || [],
   // What the patient reports is wrong with the device (free text, any language)
   complaint: (d.complaint || "").trim() || null,
+  // Repairs recorded from Defective Review (admin). The working-device
+  // report is never sent: the database issues it (schema v11).
+  corrective_actions: d.correctiveActions || [],
 });
 
 const deviceFromRow = (d) => ({
@@ -613,6 +616,8 @@ const deviceFromRow = (d) => ({
   report: d.report || null,
   attachments: d.attachments || [],
   complaint: d.complaint || "",
+  workingReport: d.working_report || null,
+  correctiveActions: d.corrective_actions || [],
 });
 
 async function recordFromRow(row, devices) {
