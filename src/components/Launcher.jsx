@@ -34,6 +34,17 @@ const MODULES = [
     icon: D.wrench,
     adminOnly: true,      // Corrective Maintenance is restricted to admins
   },
+  {
+    id: "ACC",
+    code: "ACC",
+    name: "Acceptance",
+    ar: "قبول الأجهزة الجديدة",
+    desc: "Receive new equipment: record HTM, KN and serial numbers and the electrical safety tests.",
+    color: "#6b3fa0",
+    tint: "#f2ecf9",
+    icon: D.check,
+    unit: "open",
+  },
 ];
 
 export default function Launcher({ session, onPick, onLogout, stats,
@@ -157,7 +168,7 @@ export default function Launcher({ session, onPick, onLogout, stats,
                     <span style={{ fontFamily: "var(--mono)", fontSize: 15, fontWeight: 700, color: m.color }}>
                       {stats[m.id] === null ? <span className="loading-dot" style={{ background: m.color }} /> : stats[m.id]}
                     </span>
-                    <span style={{ fontSize: 11, color: m.color, fontWeight: 600 }}>{stats[m.id] === null ? "loading…" : "records"}</span>
+                    <span style={{ fontSize: 11, color: m.color, fontWeight: 600 }}>{stats[m.id] === null ? "loading…" : (m.unit || "records")}</span>
                   </div>
                 )}
               </div>

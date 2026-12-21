@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from "react";
 import { STYLE } from "./lib/theme.js";
 import { MNGHA_LOGO, HTMS_LOGO } from "./lib/logos.js";
 import { Ic, D, uid, Modal, SL, DevCredit } from "./lib/utils.jsx";
-import { friendlyError, passwordProblem } from "./lib/supabase.js";
+import { supabase, friendlyError, passwordProblem } from "./lib/supabase.js";
 import { useSynced } from "./lib/useSynced.js";
 import { writesSettled, syncState } from "./lib/syncState.js";
 import * as api from "./lib/api.js";
@@ -16,6 +16,7 @@ import * as V from "./lib/vault.js";
 import HCC from "./modules/HCC.jsx";
 import PPM from "./modules/PPM.jsx";
 import CM  from "./modules/CM.jsx";
+import ACC from "./modules/ACC.jsx";
 
 const VERSION = "2.0.0";
 
@@ -23,6 +24,7 @@ const MODULE_META = {
   HCC: { name: "Home Care Control",       color: "#1a6b3c", icon: D.home },
   PPM: { name: "Preventive Maintenance",  color: "#1a4f8a", icon: D.cog },
   CM:  { name: "Corrective Maintenance",  color: "#d35400", icon: D.wrench },
+  ACC: { name: "Acceptance",              color: "#6b3fa0", icon: D.check },
 };
 
 // Global fix: restore input focus when Electron loses it
@@ -41,6 +43,8 @@ export default function App() {
   // False until the first load after sign-in has arrived — until then the
   // screens say "Loading…" instead of showing empty lists and zero counts.
   const [loaded, setLoaded] = useState(false);
+  // Open acceptance procedures, for the home-screen card (Acceptance loads its own data)
+  const [accOpen, setAccOpen] = useState(null);
   // Finished records (HCC archive, PPM/CM history) are loaded only once one
   // of those pages is opened. Until then only their counts are known.
   const [archive, setArchive] = useState({ loaded: false, loading: false, counts: { HCC: 0, PPM: 0, CM: 0 } });
@@ -62,7 +66,7 @@ export default function App() {
   const [requests,  setRequests]   = useState([]);
   const [records,   setRecords,   resetRecords]   = useSynced([], api.syncRecords,   onError);
   const [templates, setTemplates, resetTemplates] = useSynced([], api.syncTemplates, onError);
-  const [dtypes,    setDtypes,    resetDtypes]    = useSynced({ HCC: [], PPM: [], CM: [] }, api.syncDeviceTypes, onError);
+  const [dtypes,    setDtypes,    resetDtypes]    = useSynced({ HCC: [], PPM: [], CM: [], ACC: [] }, api.syncDeviceTypes, onError);
   const [models,    setModels,    resetModels]    = useSynced({}, api.syncModels,    onError);
   const [cmActions, setCmActions, resetActions]   = useSynced([], api.syncCmActions, onError);
 
@@ -264,6 +268,15 @@ export default function App() {
   };
 
   // ── Render ───────────────────────────────────────────────────────────
+  // Home-screen count of open acceptance procedures
+  useEffect(() => {
+    if (!session || rawModule) return;
+    let alive = true;
+    supabase.from("acc_procedures").select("id", { count: "exact", head: true }).eq("status", "open")
+      .then(({ count, error }) => { if (alive) setAccOpen(error ? 0 : (count ?? 0)); });
+    return () => { alive = false; };
+  }, [session, rawModule]);
+
   if (booting) return <><style>{STYLE}</style></>;
 
   if (!session) {
@@ -324,7 +337,7 @@ export default function App() {
 
   if (!module) {
     const count = (m) => records.filter(r => r.module === m).length + (archive.loaded ? 0 : (archive.counts?.[m] || 0));
-    const stats = loaded ? { HCC: count("HCC"), PPM: count("PPM"), CM: count("CM") } : { HCC: null, PPM: null, CM: null };
+    const stats = loaded ? { HCC: count("HCC"), PPM: count("PPM"), CM: count("CM"), ACC: accOpen } : { HCC: null, PPM: null, CM: null, ACC: null };
     return (
       <>
         <style>{STYLE}</style>
@@ -377,6 +390,9 @@ export default function App() {
             <PPM records={records} setRecords={setRecords} session={session}
                  deviceTypes={dtypes.PPM} models={models} templates={templates}
                  archive={{ ...archive, request: requestArchive }} />
+          )}
+          {module === "ACC" && (
+            <ACC session={session} deviceTypes={dtypes.ACC || []} setDeviceTypes={setDtypes} />
           )}
           {module === "CM" && (
             session.role === "admin" ? (

@@ -351,7 +351,7 @@ export async function loadLists() {
   if (types.error) throw types.error;
 
   typeIndex = new Map();
-  const dtypes = { HCC: [], PPM: [], CM: [] };
+  const dtypes = { HCC: [], PPM: [], CM: [], ACC: [] };
   const typeKeyById = new Map();
   (types.data || []).forEach(t => {
     const key = `${t.module}::${t.name}`;
@@ -376,7 +376,7 @@ export async function loadLists() {
 
 /** Persist device-type additions, renames and deletions. */
 export async function syncDeviceTypes(prev, next) {
-  for (const mod of ["HCC", "PPM", "CM"]) {
+  for (const mod of ["HCC", "PPM", "CM", "ACC"]) {
     const before = prev?.[mod] || [];
     const after = next?.[mod] || [];
     const added = after.filter(n => !before.includes(n));

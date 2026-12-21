@@ -18,6 +18,7 @@ const MODULES = [
   { id: "HCC", label: "HCC", full: "Home Care Control",      color: "var(--green)",  tint: "var(--green-lt)" },
   { id: "PPM", label: "PPM", full: "Preventive Maintenance", color: "var(--blue)",   tint: "var(--blue-lt)" },
   { id: "CM",  label: "CM",  full: "Corrective Maintenance", color: "var(--orange)", tint: "var(--orange-lt)" },
+  { id: "ACC", label: "ACC", full: "Acceptance",             color: "#6b3fa0",       tint: "#f2ecf9" },
 ];
 
 export default function ListsManager({
@@ -52,10 +53,10 @@ export default function ListsManager({
 }
 
 // ── Module selector strip ──────────────────────────────────────────────
-function ModulePicker({ value, onChange, counts }) {
+function ModulePicker({ value, onChange, counts, only }) {
   return (
     <div style={{ display: "flex", gap: 8, marginBottom: 16, flexWrap: "wrap" }}>
-      {MODULES.map(m => {
+      {MODULES.filter(m => !only || only.includes(m.id)).map(m => {
         const on = value === m.id;
         return (
           <button key={m.id} onClick={() => onChange(m.id)}
@@ -100,7 +101,8 @@ function TypesPanel({ deviceTypes, setDeviceTypes, models, setModels }) {
   const counts = {
     HCC: (deviceTypes.HCC || []).length,
     PPM: (deviceTypes.PPM || []).length,
-    CM:  (deviceTypes.CM  || []).length
+    CM:  (deviceTypes.CM  || []).length,
+    ACC: (deviceTypes.ACC || []).length,
   };
 
   const add = () => {
@@ -295,7 +297,7 @@ function ModelsPanel({ deviceTypes, models, setModels }) {
         model and manufacturer are typed manually there.
       </div>
 
-      <ModulePicker value={mod} onChange={m => { setMod(m); setSel(""); setErr(""); }} counts={counts} />
+      <ModulePicker value={mod} onChange={m => { setMod(m); setSel(""); setErr(""); }} counts={counts} only={["HCC", "PPM", "CM"]} />
 
       {mod === "HCC" && (
         <div className="alert alert-warn"><Ic d={D.warn} size={14} />
