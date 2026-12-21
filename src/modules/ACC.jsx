@@ -93,6 +93,19 @@ export default function ACC({ session, deviceTypes = [], setDeviceTypes }) {
   );
 }
 
+/** Phone-size screen (Honeywell CT30P ≈ 360 px wide): stack fields, show cards instead of a table. */
+function useNarrow(px = 720) {
+  const q = `(max-width: ${px}px)`;
+  const [n, setN] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
+  useEffect(() => {
+    const m = window.matchMedia(q);
+    const f = () => setN(m.matches);
+    m.addEventListener ? m.addEventListener("change", f) : m.addListener(f);
+    return () => { m.removeEventListener ? m.removeEventListener("change", f) : m.removeListener(f); };
+  }, [q]);
+  return n;
+}
+
 // ── list ────────────────────────────────────────────────────────────────
 const accepted = (p, modelId) => p.devices.filter(d => d.status !== "rejected" && (!modelId || d.modelId === modelId)).length;
 const expected = (p) => p.models.reduce((n, m) => n + (Number(m.quantity) || 0), 0);
@@ -309,6 +322,7 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
   const chain = useFieldChain(root);
   useEffect(() => { setF(blank()); setMsg(""); }, [model.id]);
 
+  const narrow = useNarrow();
   const tests = proc.esaRequired ? model.tests : [];
   const htmWarn = A.htmOutOfRange(model, f.htm);
   const badTests = tests.filter(t => A.outOfRange(t, f.results[t.id]));
@@ -340,21 +354,21 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
     <div ref={root} className="card" style={{ padding: 14, marginBottom: 12 }}>
       <SL>Add a device — {model.manufacturer} {model.model}</SL>
       {full && <div className="alert alert-success" style={{ marginTop: 8 }}><Ic d={D.check} size={13} />The expected quantity ({model.quantity}) is complete for this model.</div>}
-      <div style={{ display: "grid", gap: 8, marginTop: 10,
-                    gridTemplateColumns: `repeat(${2 + (proc.knRequired ? 1 : 0)}, minmax(170px, 1fr)) ${tests.map(() => "minmax(110px, 1fr)").join(" ")} minmax(150px, 1.4fr) auto`,
-                    alignItems: "end" }}>
-        <div className="field" data-chain style={{ marginBottom: 0 }}>
+      <div style={{ display: "grid", gap: narrow ? 10 : 8, marginTop: 10, alignItems: "end",
+                    gridTemplateColumns: narrow ? "1fr 1fr"
+                      : `repeat(${2 + (proc.knRequired ? 1 : 0)}, minmax(170px, 1fr)) ${tests.map(() => "minmax(110px, 1fr)").join(" ")} minmax(150px, 1.4fr) auto` }}>
+        <div className="field" data-chain style={{ marginBottom: 0, gridColumn: narrow ? "1 / -1" : undefined }}>
           <label>HTM Number *</label>
           <BarcodeInput value={f.htm} onChange={v => setF(x => ({ ...x, htm: v }))} placeholder="Scan or type" autoFocus
                         onKeyDown={e => chain(e, add)} style={htmWarn ? { borderColor: "var(--orange)" } : undefined} />
         </div>
         {proc.knRequired && (
-          <div className="field" data-chain style={{ marginBottom: 0 }}>
+          <div className="field" data-chain style={{ marginBottom: 0, gridColumn: narrow ? "1 / -1" : undefined }}>
             <label>KN Number *</label>
             <BarcodeInput value={f.kn} onChange={v => setF(x => ({ ...x, kn: v }))} placeholder="Scan or type" onKeyDown={e => chain(e, add)} />
           </div>
         )}
-        <div className="field" data-chain style={{ marginBottom: 0 }}>
+        <div className="field" data-chain style={{ marginBottom: 0, gridColumn: narrow ? "1 / -1" : undefined }}>
           <label>Serial Number *</label>
           <BarcodeInput value={f.serial} onChange={v => setF(x => ({ ...x, serial: v }))} placeholder="Scan or type" onKeyDown={e => chain(e, add)} />
         </div>
@@ -370,24 +384,25 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
             </div>
           );
         })}
-        <div className="field" data-chain style={{ marginBottom: 0 }}>
+        <div className="field" data-chain style={{ marginBottom: 0, gridColumn: narrow ? "1 / -1" : undefined }}>
           <label>Note</label>
           <input value={f.note} maxLength={1000} dir="auto" placeholder="Optional" onChange={e => setF(x => ({ ...x, note: e.target.value }))}
                  onKeyDown={e => chain(e, add)} />
         </div>
-        <button className="btn-primary" onClick={add} disabled={saving} style={{ height: 38 }}>
+        <button className="btn-primary" onClick={add} disabled={saving}
+                style={{ height: narrow ? 46 : 38, gridColumn: narrow ? "1 / -1" : undefined, justifyContent: "center", fontSize: narrow ? 15 : undefined }}>
           <Ic d={D.plus} size={13} stroke="#fff" /> {saving ? "Adding…" : "Add"}
         </button>
       </div>
       {htmWarn && (
         <div className="alert alert-warn" style={{ marginTop: 10, marginBottom: 0 }}><Ic d={D.warn} size={13} />
-          HTM {f.htm} is outside this model's range ({model.htmFrom || "…"} – {model.htmTo || "…"}). Check it is the right model — you can still add it; it will be marked for the administrator.
+          <span>HTM {f.htm} is outside this model's range ({model.htmFrom || "…"} – {model.htmTo || "…"}). Check it is the right model — you can still add it; it will be marked for the administrator.</span>
         </div>
       )}
       {badTests.length > 0 && (
         <div className="alert alert-error" style={{ marginTop: 10, marginBottom: 0 }}><Ic d={D.warn} size={13} />
-          Out of limit: {badTests.map(t => `${t.name} ${f.results[t.id]}${t.unit ? " " + t.unit : ""} (limit ${A.limitText(t)})`).join(" · ")}.
-          <b style={{ marginLeft: 6 }}>Report this to the administrator.</b> You can still add the device; the administrator decides whether it is accepted.
+          <span>Out of limit: {badTests.map(t => `${t.name} ${f.results[t.id]}${t.unit ? " " + t.unit : ""} (limit ${A.limitText(t)})`).join(" · ")}.{" "}
+          <b>Report this to the administrator.</b> You can still add the device; the administrator decides whether it is accepted.</span>
         </div>
       )}
       {msg && <div className="alert alert-error" style={{ marginTop: 10, marginBottom: 0 }}><Ic d={D.close} size={13} />{msg}</div>}
@@ -396,9 +411,95 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
 }
 
 // ── table ───────────────────────────────────────────────────────────────
-function DeviceTable({ proc, model, devices, isAdmin, canChange, onEdit, onDecide, onDelete, onRestore }) {
-  const tests = proc.esaRequired ? model.tests : [];
+function DeviceTable(props) {
+  const { proc, model, devices } = props;
+  const narrow = useNarrow();
   if (!devices.length) return <Empty label="No devices entered for this model yet" />;
+  if (narrow) return <DeviceCards {...props} />;
+  return <DeviceGrid {...props} />;
+}
+
+/** Status badge + decision text, shared by the table and the phone cards. */
+function StatusCell({ d, flags }) {
+  return (<>
+    {d.status === "rejected" && <span className="badge badge-red">Rejected</span>}
+    {d.status === "accepted" && <span className="badge badge-green">Accepted by admin</span>}
+    {d.status === "entered" && (flags.length ? <span className="badge badge-orange" title={flags.join("\n")}>Needs decision</span>
+                                             : <span className="badge badge-green">OK</span>)}
+    {d.decisionNote && <div style={{ fontSize: 11.5, color: "var(--text2)", marginTop: 3 }} dir="auto">{d.decisionNote}</div>}
+    {d.decidedBy && <div style={{ fontSize: 11, color: "var(--text3)" }}>{d.decidedBy} · {fmt(d.decidedAt)}</div>}
+  </>);
+}
+
+function RowActions({ proc, d, flags, isAdmin, canChange, onEdit, onDecide, onDelete, onRestore, wrap }) {
+  return (
+    <div style={{ display: "flex", gap: 4, justifyContent: "flex-end", flexWrap: wrap ? "wrap" : "nowrap" }}>
+      {isAdmin && proc.status === "open" && d.status !== "rejected" && flags.length > 0 && d.status !== "accepted" && (
+        <button className="btn-primary btn-sm" onClick={() => onDecide(d, "accepted")}>Accept</button>
+      )}
+      {isAdmin && proc.status === "open" && d.status !== "rejected" && (
+        <button className="btn-danger btn-sm" onClick={() => onDecide(d, "rejected")}>Reject</button>
+      )}
+      {isAdmin && proc.status === "open" && d.status === "rejected" && (
+        <button className="btn-ghost btn-sm" onClick={() => onRestore(d)} title="Undo the rejection">Undo</button>
+      )}
+      {canChange(d) && d.status !== "rejected" && <button className="btn-ghost btn-sm" onClick={() => onEdit(d)} title="Edit"><Ic d={D.pencil} size={11} /></button>}
+      {canChange(d) && <button className="btn-danger btn-sm" onClick={() => onDelete(d)} title="Delete"><Ic d={D.trash} size={11} /></button>}
+    </div>
+  );
+}
+
+function DeviceCards(props) {
+  const { proc, model, devices } = props;
+  const tests = proc.esaRequired ? model.tests : [];
+  return (
+    <div>
+      {devices.map((d, i) => {
+        const flags = A.deviceFlags(proc, model, d);
+        const rejected = d.status === "rejected";
+        const htmBad = A.htmOutOfRange(model, d.htm);
+        return (
+          <div key={d.id} className="card" style={{ padding: "10px 12px", marginBottom: 8, opacity: rejected ? .8 : 1,
+                background: rejected ? "#f4f4f4" : flags.length && d.status === "entered" ? "#fff6f5" : undefined }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+              <div>
+                <span style={{ fontSize: 11, color: "var(--text3)", marginRight: 6 }}>#{i + 1}</span>
+                <span style={{ fontFamily: "var(--mono)", fontWeight: 800, fontSize: 15, textDecoration: rejected ? "line-through" : "none",
+                               color: htmBad ? "var(--orange)" : undefined }}>HTM {d.htm}{htmBad && " ⚠"}</span>
+              </div>
+              <div style={{ textAlign: "right" }}><StatusCell d={d} flags={flags} /></div>
+            </div>
+            <div style={{ fontFamily: "var(--mono)", fontSize: 12.5, color: "var(--text2)", marginTop: 4 }}>
+              {proc.knRequired && <>KN {d.kn} · </>}SN {d.serial}
+            </div>
+            {tests.length > 0 && (
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 5, marginTop: 6 }}>
+                {tests.map(t => {
+                  const v = d.results?.[t.id]; const bad = A.outOfRange(t, v);
+                  return (
+                    <span key={t.id} style={{ fontSize: 11.5, padding: "2px 7px", borderRadius: 10,
+                          background: bad ? "#fbeceb" : "var(--surface2, #f1f5f2)", color: bad ? "var(--red)" : "var(--text2)", fontWeight: bad ? 800 : 500 }}>
+                      {t.name}: {v ?? "—"}{t.unit ? " " + t.unit : ""}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {d.note && <div style={{ fontSize: 12.5, marginTop: 5 }} dir="auto">{d.note}</div>}
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginTop: 7 }}>
+              <span style={{ fontSize: 11, color: "var(--text3)" }}>{d.createdBy} · {fmt(d.createdAt)}</span>
+              <RowActions {...props} d={d} flags={flags} wrap />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function DeviceGrid(props) {
+  const { proc, model, devices } = props;
+  const tests = proc.esaRequired ? model.tests : [];
   const th = { textAlign: "left", padding: "8px 10px", fontSize: 11.5, color: "var(--text3)", fontWeight: 700, borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
   const td = { padding: "8px 10px", fontSize: 13, borderBottom: "1px solid var(--border)", verticalAlign: "top" };
   return (
@@ -430,29 +531,8 @@ function DeviceTable({ proc, model, devices, isAdmin, canChange, onEdit, onDecid
                 })}
                 <td style={{ ...td, maxWidth: 220 }} dir="auto">{d.note}</td>
                 <td style={{ ...td, fontSize: 12, color: "var(--text3)", whiteSpace: "nowrap" }}>{d.createdBy}<br />{fmt(d.createdAt)}</td>
-                <td style={td}>
-                  {d.status === "rejected" && <span className="badge badge-red">Rejected</span>}
-                  {d.status === "accepted" && <span className="badge badge-green">Accepted by admin</span>}
-                  {d.status === "entered" && (flags.length ? <span className="badge badge-orange" title={flags.join("\n")}>Needs decision</span>
-                                                         : <span className="badge badge-green">OK</span>)}
-                  {d.decisionNote && <div style={{ fontSize: 11.5, color: "var(--text2)", marginTop: 3 }} dir="auto">{d.decisionNote}</div>}
-                  {d.decidedBy && <div style={{ fontSize: 11, color: "var(--text3)" }}>{d.decidedBy} · {fmt(d.decidedAt)}</div>}
-                </td>
-                <td style={{ ...td, whiteSpace: "nowrap" }}>
-                  <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                    {isAdmin && proc.status === "open" && d.status !== "rejected" && flags.length > 0 && d.status !== "accepted" && (
-                      <button className="btn-primary btn-sm" onClick={() => onDecide(d, "accepted")}>Accept</button>
-                    )}
-                    {isAdmin && proc.status === "open" && d.status !== "rejected" && (
-                      <button className="btn-danger btn-sm" onClick={() => onDecide(d, "rejected")}>Reject</button>
-                    )}
-                    {isAdmin && proc.status === "open" && d.status === "rejected" && (
-                      <button className="btn-ghost btn-sm" onClick={() => onRestore(d)} title="Undo the rejection">Undo</button>
-                    )}
-                    {canChange(d) && d.status !== "rejected" && <button className="btn-ghost btn-sm" onClick={() => onEdit(d)} title="Edit"><Ic d={D.pencil} size={11} /></button>}
-                    {canChange(d) && <button className="btn-danger btn-sm" onClick={() => onDelete(d)} title="Delete"><Ic d={D.trash} size={11} /></button>}
-                  </div>
-                </td>
+                <td style={td}><StatusCell d={d} flags={flags} /></td>
+                <td style={{ ...td, whiteSpace: "nowrap" }}><RowActions {...props} d={d} flags={flags} /></td>
               </tr>
             );
           })}
