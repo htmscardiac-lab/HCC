@@ -4,7 +4,7 @@ import BarcodeInput from "../components/BarcodeScanner.jsx";
 import { supabase, friendlyError } from "../lib/supabase.js";
 import * as A from "../lib/acceptance.js";
 import { exportAcceptance } from "../lib/exportAcceptance.js";
-import TestTemplates from "../components/AccTestTemplates.jsx";
+import TestTemplates, { useNarrow, TestRowsEditor, testsProblem } from "../components/AccTestTemplates.jsx";
 
 /**
  * ACC — Acceptance of new equipment.
@@ -93,19 +93,6 @@ export default function ACC({ session, deviceTypes = [], setDeviceTypes }) {
   );
 }
 
-/** Phone-size screen (Honeywell CT30P ≈ 360 px wide): stack fields, show cards instead of a table. */
-function useNarrow(px = 720) {
-  const q = `(max-width: ${px}px)`;
-  const [n, setN] = useState(() => typeof window !== "undefined" && window.matchMedia(q).matches);
-  useEffect(() => {
-    const m = window.matchMedia(q);
-    const f = () => setN(m.matches);
-    m.addEventListener ? m.addEventListener("change", f) : m.addListener(f);
-    return () => { m.removeEventListener ? m.removeEventListener("change", f) : m.removeListener(f); };
-  }, [q]);
-  return n;
-}
-
 // ── list ────────────────────────────────────────────────────────────────
 const accepted = (p, modelId) => p.devices.filter(d => d.status !== "rejected" && (!modelId || d.modelId === modelId)).length;
 const expected = (p) => p.models.reduce((n, m) => n + (Number(m.quantity) || 0), 0);
@@ -145,7 +132,6 @@ function ProcedureList({ list, closed, isAdmin, needReview, onOpen }) {
                 <span style={{ fontFamily: "var(--mono)", fontWeight: 700, color: "var(--purple, #6b3fa0)", fontSize: 14 }}>{p.refNo}</span>
                 <span style={{ fontWeight: 700, fontSize: 14 }}>{p.supplier}</span>
                 {p.knRequired && <span className="badge badge-blue">KN</span>}
-                {p.esaRequired && <span className="badge badge-gold">Electrical safety</span>}
                 {isAdmin && r > 0 && <span className="badge badge-red">{r} to review</span>}
                 {closed && <span className="badge badge-green">Closed {fmt(p.closedAt)}</span>}
               </div>
@@ -203,7 +189,7 @@ function ProcedurePage({ proc, session, isAdmin, reload, onBack, onEdit }) {
             <span className={"badge " + (isOpen ? "badge-blue" : "badge-green")}>{isOpen ? "Open" : "Closed"}</span>
           </div>
           <div style={{ fontSize: 12.5, color: "var(--text3)", marginTop: 4 }}>
-            KN {proc.knRequired ? "required" : "not required"} · Electrical safety tests {proc.esaRequired ? "required" : "not required"}
+            KN {proc.knRequired ? "required" : "not required"}
             {proc.warrantyYears !== null && proc.warrantyYears !== undefined && ` · Warranty ${proc.warrantyYears} yr`}
             {" · "}Opened by {proc.createdBy}, {fmt(proc.createdAt)}
             {!isOpen && ` · Closed by ${proc.closedBy}, ${fmt(proc.closedAt)}`}
@@ -306,7 +292,7 @@ function useFieldChain(rootRef) {
   return (e, onLast) => {
     if (e.key !== "Enter") return;
     e.preventDefault();
-    const boxes = [...rootRef.current.querySelectorAll("[data-chain] input")];
+    const boxes = [...rootRef.current.querySelectorAll("[data-chain] input, [data-chain] select")];
     const i = boxes.indexOf(e.target);
     if (i >= 0 && i < boxes.length - 1) boxes[i + 1].focus();
     else onLast?.();
@@ -323,7 +309,7 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
   useEffect(() => { setF(blank()); setMsg(""); }, [model.id]);
 
   const narrow = useNarrow();
-  const tests = proc.esaRequired ? model.tests : [];
+  const tests = model.tests || [];
   const htmWarn = A.htmOutOfRange(model, f.htm);
   const badTests = tests.filter(t => A.outOfRange(t, f.results[t.id]));
   const full = accepted(proc, model.id) >= model.quantity;
@@ -334,8 +320,8 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
     if (proc.knRequired && !f.kn.trim()) return setMsg("Enter the KN number.");
     if (!f.serial.trim()) return setMsg("Enter the serial number.");
     const missing = tests.filter(t => String(f.results[t.id] ?? "").trim() === "");
-    if (missing.length) return setMsg(`Enter the reading for: ${missing.map(t => t.name).join(", ")}.`);
-    const bad = tests.filter(t => Number.isNaN(Number(f.results[t.id])));
+    if (missing.length) return setMsg(`Enter the result for: ${missing.map(t => t.name).join(", ")}.`);
+    const bad = tests.filter(t => !A.isPassFail(t) && Number.isNaN(Number(f.results[t.id])));
     if (bad.length) return setMsg(`Readings must be numbers: ${bad.map(t => t.name).join(", ")}.`);
     setSaving(true);
     try {
@@ -376,11 +362,10 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
           const bad = A.outOfRange(t, f.results[t.id]);
           return (
             <div key={t.id} className="field" data-chain style={{ marginBottom: 0 }}>
-              <label title={`Limit ${A.limitText(t)}`}>{t.name}{t.unit && <span style={{ textTransform: "none" }}> ({t.unit})</span>} *</label>
-              <input value={f.results[t.id] ?? ""} inputMode="decimal" placeholder={A.limitText(t)}
-                     onChange={e => setF(x => ({ ...x, results: { ...x.results, [t.id]: e.target.value } }))}
-                     onKeyDown={e => chain(e, add)}
-                     style={bad ? { borderColor: "var(--red)", color: "var(--red)", fontWeight: 700, background: "var(--red-lt, #fbeceb)" } : undefined} />
+              <label title={A.limitText(t)}>{t.name}{t.unit && !A.isPassFail(t) && <span style={{ textTransform: "none" }}> ({t.unit})</span>} *</label>
+              <ResultInput test={t} value={f.results[t.id]} onKeyDown={e => chain(e, add)}
+                           onChange={v => setF(x => ({ ...x, results: { ...x.results, [t.id]: v } }))}
+                           style={bad ? { borderColor: "var(--red)", color: "var(--red)", fontWeight: 700, background: "var(--red-lt, #fbeceb)" } : undefined} />
             </div>
           );
         })}
@@ -401,7 +386,7 @@ function EntryForm({ proc, model, session, onAdded, onError }) {
       )}
       {badTests.length > 0 && (
         <div className="alert alert-error" style={{ marginTop: 10, marginBottom: 0 }}><Ic d={D.warn} size={13} />
-          <span>Out of limit: {badTests.map(t => `${t.name} ${f.results[t.id]}${t.unit ? " " + t.unit : ""} (limit ${A.limitText(t)})`).join(" · ")}.{" "}
+          <span>Out of limit: {badTests.map(t => A.isPassFail(t) ? `${t.name}: Fail` : `${t.name} ${f.results[t.id]}${t.unit ? " " + t.unit : ""} (limit ${A.limitText(t)})`).join(" · ")}.{" "}
           <b>Report this to the administrator.</b> You can still add the device; the administrator decides whether it is accepted.</span>
         </div>
       )}
@@ -451,7 +436,7 @@ function RowActions({ proc, d, flags, isAdmin, canChange, onEdit, onDecide, onDe
 
 function DeviceCards(props) {
   const { proc, model, devices } = props;
-  const tests = proc.esaRequired ? model.tests : [];
+  const tests = model.tests || [];
   return (
     <div>
       {devices.map((d, i) => {
@@ -479,7 +464,7 @@ function DeviceCards(props) {
                   return (
                     <span key={t.id} style={{ fontSize: 11.5, padding: "2px 7px", borderRadius: 10,
                           background: bad ? "#fbeceb" : "var(--surface2, #f1f5f2)", color: bad ? "var(--red)" : "var(--text2)", fontWeight: bad ? 800 : 500 }}>
-                      {t.name}: {v ?? "—"}{t.unit ? " " + t.unit : ""}
+                      {t.name}: {A.showValue(t, v) || "—"}{t.unit && !A.isPassFail(t) ? " " + t.unit : ""}
                     </span>
                   );
                 })}
@@ -499,7 +484,7 @@ function DeviceCards(props) {
 
 function DeviceGrid(props) {
   const { proc, model, devices } = props;
-  const tests = proc.esaRequired ? model.tests : [];
+  const tests = model.tests || [];
   const th = { textAlign: "left", padding: "8px 10px", fontSize: 11.5, color: "var(--text3)", fontWeight: 700, borderBottom: "1px solid var(--border)", whiteSpace: "nowrap" };
   const td = { padding: "8px 10px", fontSize: 13, borderBottom: "1px solid var(--border)", verticalAlign: "top" };
   return (
@@ -527,7 +512,7 @@ function DeviceGrid(props) {
                 {tests.map(t => {
                   const v = d.results?.[t.id];
                   const bad = A.outOfRange(t, v);
-                  return <td key={t.id} style={{ ...td, fontFamily: "var(--mono)", color: bad ? "var(--red)" : undefined, fontWeight: bad ? 800 : 400 }}>{v ?? ""}</td>;
+                  return <td key={t.id} style={{ ...td, fontFamily: "var(--mono)", color: bad ? "var(--red)" : undefined, fontWeight: bad ? 800 : 400 }}>{A.showValue(t, v)}</td>;
                 })}
                 <td style={{ ...td, maxWidth: 220 }} dir="auto">{d.note}</td>
                 <td style={{ ...td, fontSize: 12, color: "var(--text3)", whiteSpace: "nowrap" }}>{d.createdBy}<br />{fmt(d.createdAt)}</td>
@@ -572,7 +557,7 @@ function DecisionModal({ device, action, onSave, onClose }) {
 function EditDeviceModal({ proc, model, device, onClose, onSaved }) {
   const [f, setF] = useState({ htm: device.htm, kn: device.kn, serial: device.serial, results: { ...device.results }, note: device.note });
   const [err, setErr] = useState("");
-  const tests = proc.esaRequired ? model.tests : [];
+  const tests = model.tests || [];
   const save = async () => {
     setErr("");
     if (!f.htm.trim() || !f.serial.trim() || (proc.knRequired && !f.kn.trim())) { setErr("HTM, serial" + (proc.knRequired ? " and KN" : "") + " are required."); return; }
@@ -594,8 +579,8 @@ function EditDeviceModal({ proc, model, device, onClose, onSaved }) {
         {proc.knRequired && <div className="field"><label>KN Number *</label><input value={f.kn} maxLength={40} onChange={e => setF(x => ({ ...x, kn: e.target.value }))} /></div>}
         <div className="field"><label>Serial Number *</label><input value={f.serial} maxLength={80} onChange={e => setF(x => ({ ...x, serial: e.target.value }))} /></div>
         {tests.map(t => (
-          <div key={t.id} className="field"><label>{t.name} <span style={{ textTransform: "none" }}>{t.unit ? `(${t.unit}) ` : ""}— limit {A.limitText(t)}</span></label>
-            <input value={f.results[t.id] ?? ""} inputMode="decimal" onChange={e => setF(x => ({ ...x, results: { ...x.results, [t.id]: e.target.value } }))}
+          <div key={t.id} className="field"><label>{t.name} <span style={{ textTransform: "none" }}>{t.unit && !A.isPassFail(t) ? `(${t.unit}) ` : ""}{A.isPassFail(t) ? "" : `— limit ${A.limitText(t)}`}</span></label>
+            <ResultInput test={t} value={f.results[t.id]} onChange={v => setF(x => ({ ...x, results: { ...x.results, [t.id]: v } }))}
                    style={A.outOfRange(t, f.results[t.id]) ? { borderColor: "var(--red)", color: "var(--red)" } : undefined} /></div>
         ))}
       </div>
@@ -613,9 +598,9 @@ const blankModel = () => ({ id: uid(), deviceType: "", manufacturer: "", model: 
 
 function ProcedureForm({ proc, data, deviceTypes, onClose, onSaved }) {
   const [p, setP] = useState(() => proc
-    ? { id: proc.id, supplier: proc.supplier, knRequired: proc.knRequired, esaRequired: proc.esaRequired,
+    ? { id: proc.id, supplier: proc.supplier, knRequired: proc.knRequired,
         warrantyYears: proc.warrantyYears ?? "", notes: proc.notes }
-    : { supplier: "", knRequired: false, esaRequired: false, warrantyYears: "", notes: "" });
+    : { supplier: "", knRequired: false, warrantyYears: "", notes: "" });
   const [models, setModels] = useState(() => proc
     ? proc.models.map(m => ({ ...m, ownWarranty: m.warrantyYears !== null && m.warrantyYears !== undefined,
         warrantyYears: m.warrantyYears ?? "", unitPrice: m.unitPrice ?? "", totalPrice: m.totalPrice ?? "",
@@ -627,7 +612,7 @@ function ProcedureForm({ proc, data, deviceTypes, onClose, onSaved }) {
   const types = useMemo(() => [...new Set([...deviceTypes, ...data.tests.map(t => t.deviceType)])].sort(), [deviceTypes, data.tests]);
 
   const templateFor = (type) => data.tests.filter(t => t.deviceType === type)
-    .map(t => ({ id: t.id, name: t.name, unit: t.unit, min: t.min ?? "", max: t.max ?? "" }));
+    .map(t => ({ id: t.id, name: t.name, kind: t.kind || "range", unit: t.unit, min: t.min ?? "", max: t.max ?? "" }));
   const setM = (id, patch) => setModels(ms => ms.map(m => {
     if (m.id !== id) return m;
     const next = { ...m, ...patch };
@@ -645,8 +630,8 @@ function ProcedureForm({ proc, data, deviceTypes, onClose, onSaved }) {
       if (!m.deviceType.trim() || !m.manufacturer.trim() || !m.model.trim()) return setErr(`${n}: device type, manufacturer and model are required.`);
       if (!(Number(m.quantity) >= 1)) return setErr(`${n}: enter the quantity.`);
       if (m.ownWarranty && m.warrantyYears === "") return setErr(`${n}: enter its warranty, or untick “different warranty”.`);
-      if (p.esaRequired && !m.tests.length) return setErr(`${n}: no electrical safety tests. Add them here, or build the template for “${m.deviceType}” first.`);
-      if (m.tests.some(t => !t.name.trim())) return setErr(`${n}: every test needs a name.`);
+      const tp = testsProblem(m.tests);
+      if (tp) return setErr(`${n}: ${tp}`);
     }
     setSaving(true);
     try {
@@ -654,8 +639,11 @@ function ProcedureForm({ proc, data, deviceTypes, onClose, onSaved }) {
       const id = await A.saveProcedure(p, models.map(m => ({
         ...m, warrantyYears: m.ownWarranty ? m.warrantyYears : null,
         unitPrice: m.priceBasis === "unit" ? m.unitPrice : "", totalPrice: m.priceBasis === "total" ? m.totalPrice : "",
-        tests: m.tests.map(t => ({ id: t.id || uid(), name: t.name.trim(), unit: (t.unit || "").trim(),
-          min: t.min === "" ? null : Number(t.min), max: t.max === "" ? null : Number(t.max) })),
+        tests: m.tests.map(t => {
+          const pf = t.kind === "pass_fail";
+          return { id: t.id || uid(), name: t.name.trim(), kind: pf ? "pass_fail" : "range", unit: pf ? "" : (t.unit || "").trim(),
+            min: pf || t.min === "" || t.min === null ? null : Number(t.min), max: pf || t.max === "" || t.max === null ? null : Number(t.max) };
+        }),
       })), removed);
       await onSaved(id);
     } catch (e) { setErr(friendlyError(e)); }
@@ -687,9 +675,6 @@ function ProcedureForm({ proc, data, deviceTypes, onClose, onSaved }) {
       <div style={{ display: "flex", gap: 22, flexWrap: "wrap", margin: "2px 0 14px" }}>
         <label style={CHECK_STYLE}>
           <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={p.knRequired} onChange={e => setP(x => ({ ...x, knRequired: e.target.checked }))} /> KN number required
-        </label>
-        <label style={CHECK_STYLE}>
-          <input type="checkbox" style={{ width: "auto", margin: 0 }} checked={p.esaRequired} onChange={e => setP(x => ({ ...x, esaRequired: e.target.checked }))} /> Electrical safety tests required
         </label>
       </div>
       <div className="field">
@@ -741,8 +726,8 @@ function ProcedureForm({ proc, data, deviceTypes, onClose, onSaved }) {
               <div className="field"><label>HTM range — from (optional)</label><input value={m.htmFrom} maxLength={40} onChange={e => setM(m.id, { htmFrom: e.target.value })} /></div>
               <div className="field"><label>HTM range — to (optional)</label><input value={m.htmTo} maxLength={40} onChange={e => setM(m.id, { htmTo: e.target.value })} /></div>
             </div>
-            {p.esaRequired && <TestLimits model={m} onChange={(tests) => setM(m.id, { tests })} hasTemplate={templateFor(m.deviceType).length > 0}
-                                          onReset={() => setM(m.id, { tests: templateFor(m.deviceType) })} />}
+            <TestLimits model={m} onChange={(tests) => setM(m.id, { tests })} hasTemplate={templateFor(m.deviceType).length > 0}
+                        onReset={() => setM(m.id, { tests: templateFor(m.deviceType) })} />
           </div>
         );
       })}
@@ -752,35 +737,38 @@ function ProcedureForm({ proc, data, deviceTypes, onClose, onSaved }) {
   );
 }
 
-/** The limits used for this procedure; copied from the template, editable here only. */
+/** The tests used for this procedure; copied from the device type's template, editable here only. */
 function TestLimits({ model, onChange, hasTemplate, onReset }) {
-  const set = (i, k, v) => onChange(model.tests.map((t, j) => j === i ? { ...t, [k]: v } : t));
   return (
     <div style={{ background: "var(--surface2, #f6f9f7)", borderRadius: 8, padding: "10px 12px", marginTop: 4 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
         <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--text2)" }}>
-          Electrical safety tests {model.deviceType ? `— ${model.deviceType}` : ""}
+          Acceptance tests {model.deviceType ? `— ${model.deviceType}` : ""}
           <span style={{ fontWeight: 400, color: "var(--text3)" }}> · from the template; changes here apply to this procedure only</span>
         </div>
         {hasTemplate && <button className="btn-ghost btn-sm" onClick={onReset}>Reset to template</button>}
       </div>
       {!model.tests.length && (
-        <div style={{ fontSize: 12.5, color: "var(--orange)", margin: "8px 0" }}>
-          {model.deviceType ? `No test template for “${model.deviceType}”. Add the tests below, or build the template in Test Templates.` : "Choose the device type to load its tests."}
+        <div style={{ fontSize: 12.5, color: "var(--text3)", margin: "4px 0 8px" }}>
+          {model.deviceType ? `No tests for “${model.deviceType}” — the engineer enters the numbers only. Add tests below, or build the template in Test Templates.` : "Choose the device type to load its tests."}
         </div>
       )}
-      {model.tests.map((t, i) => (
-        <div key={t.id || i} style={{ display: "grid", gridTemplateColumns: "2fr 1fr 1fr 1fr auto", gap: 6, marginTop: 6 }}>
-          <input value={t.name} placeholder="Test" maxLength={120} onChange={e => set(i, "name", e.target.value)} />
-          <input value={t.unit} placeholder="Unit" maxLength={20} onChange={e => set(i, "unit", e.target.value)} />
-          <input value={t.min ?? ""} placeholder="Min" inputMode="decimal" onChange={e => set(i, "min", e.target.value)} />
-          <input value={t.max ?? ""} placeholder="Max" inputMode="decimal" onChange={e => set(i, "max", e.target.value)} />
-          <button className="btn-danger btn-sm" onClick={() => onChange(model.tests.filter((_, j) => j !== i))}><Ic d={D.trash} size={11} /></button>
-        </div>
-      ))}
-      <button className="btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => onChange([...model.tests, { id: uid(), name: "", unit: "", min: "", max: "" }])}>
-        <Ic d={D.plus} size={11} /> Add test
-      </button>
+      <TestRowsEditor rows={model.tests} onChange={onChange} reorder={false} />
     </div>
   );
+}
+
+/** One test result: a number for Range tests, Pass / Fail for the others. */
+function ResultInput({ test, value, onChange, onKeyDown, style }) {
+  if (A.isPassFail(test)) {
+    return (
+      <select value={value ?? ""} onChange={e => onChange(e.target.value)} onKeyDown={onKeyDown}
+              style={{ ...style, ...(value === "pass" ? { color: "var(--green)", fontWeight: 700 } : {}) }}>
+        <option value="">Choose…</option>
+        <option value="pass">Pass</option>
+        <option value="fail">Fail</option>
+      </select>
+    );
+  }
+  return <input value={value ?? ""} inputMode="decimal" placeholder={A.limitText(test)} onChange={e => onChange(e.target.value)} onKeyDown={onKeyDown} style={style} />;
 }

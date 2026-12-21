@@ -190,7 +190,7 @@ export function DevCredit({ style }) {
  */
 export function NavCards({ items, active, onPick }) {
   return (
-    <div className="nav-cards" style={{ "--nav-cols": items.length }}>
+    <div className={"nav-cards" + (items.length === 4 ? " nav-cards-4" : "")} style={{ "--nav-cols": items.length }}>
       {items.map(c => (
         <button key={c.key} className={"stat-card nav-card" + (active === c.key ? " active" : "")}
                 style={{ "--sbar": c.color || "var(--green)" }} onClick={() => onPick(c.key)}>

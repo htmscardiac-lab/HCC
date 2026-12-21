@@ -59,7 +59,7 @@ export async function loadAcceptance(isAdmin) {
   return {
     procedures,
     tests: (tests.data || []).map(t => ({
-      id: t.id, deviceType: t.device_type, name: t.name, unit: t.unit || "",
+      id: t.id, deviceType: t.device_type, name: t.name, kind: t.kind || "range", unit: t.unit || "",
       min: t.min_value, max: t.max_value, sortOrder: t.sort_order,
     })),
     suppliers: (sups.data || []).map(s => s.name),
@@ -89,7 +89,7 @@ const priceRow = (m) => ({
 /** Create or update a procedure with its models and prices (admin). */
 export async function saveProcedure(p, models, removedModelIds = []) {
   const row = {
-    supplier: p.supplier.trim(), kn_required: !!p.knRequired, esa_required: !!p.esaRequired,
+    supplier: p.supplier.trim(), kn_required: !!p.knRequired, esa_required: false,
     warranty_years: num(p.warrantyYears), notes: p.notes.trim() || null,
   };
   let id = p.id;
@@ -189,16 +189,22 @@ export async function saveTestTemplates(deviceType, tests) {
   fail(e1);
   if (!tests.length) return;
   const { error } = await supabase.from("acc_test_templates").insert(tests.map((t, i) => ({
-    device_type: deviceType, name: t.name.trim(), unit: t.unit.trim() || null,
-    min_value: num(t.min), max_value: num(t.max), sort_order: i,
+    device_type: deviceType, name: t.name.trim(), kind: t.kind === "pass_fail" ? "pass_fail" : "range",
+    unit: t.kind === "pass_fail" ? null : (t.unit || "").trim() || null,
+    min_value: t.kind === "pass_fail" ? null : num(t.min), max_value: t.kind === "pass_fail" ? null : num(t.max), sort_order: i,
   })));
   fail(error);
 }
 
 // ── rules shared by the screens ─────────────────────────────────────────
-/** A reading outside its limits. Empty readings are not judged here. */
+/** Two kinds of test, as in the checklists: a measured value with limits, or Pass / Fail. */
+export const isPassFail = (t) => t?.kind === "pass_fail";
+export const showValue = (t, v) => (isPassFail(t) ? (v === "pass" ? "Pass" : v === "fail" ? "Fail" : "") : (v ?? ""));
+
+/** A reading outside its limits, or a Fail. Empty readings are not judged here. */
 export const outOfRange = (test, value) => {
   if (value === "" || value === null || value === undefined) return false;
+  if (isPassFail(test)) return value === "fail";
   const v = Number(value);
   if (Number.isNaN(v)) return true;
   if (test.min !== null && test.min !== undefined && test.min !== "" && v < Number(test.min)) return true;
@@ -223,17 +229,17 @@ export const htmOutOfRange = (model, htm) => {
 export const deviceFlags = (proc, model, d) => {
   const f = [];
   if (htmOutOfRange(model, d.htm)) f.push(`HTM outside ${model.htmFrom || "…"}–${model.htmTo || "…"}`);
-  if (proc.esaRequired) {
-    for (const t of model.tests) {
-      const v = d.results?.[t.id];
-      if (v === "" || v === undefined || v === null) f.push(`${t.name}: no reading`);
-      else if (outOfRange(t, v)) f.push(`${t.name}: ${v}${t.unit ? " " + t.unit : ""} (limit ${limitText(t)})`);
-    }
+  for (const t of model.tests || []) {
+    const v = d.results?.[t.id];
+    if (v === "" || v === undefined || v === null) f.push(`${t.name}: no result`);
+    else if (isPassFail(t) && v === "fail") f.push(`${t.name}: Fail`);
+    else if (outOfRange(t, v)) f.push(`${t.name}: ${v}${t.unit ? " " + t.unit : ""} (limit ${limitText(t)})`);
   }
   return f;
 };
 
 export const limitText = (t) => {
+  if (isPassFail(t)) return "Pass / Fail";
   const u = t.unit ? " " + t.unit : "";
   const has = (x) => x !== null && x !== undefined && x !== "";
   if (has(t.min) && has(t.max)) return `${t.min}–${t.max}${u}`;

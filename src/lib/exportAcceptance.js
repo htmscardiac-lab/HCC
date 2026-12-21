@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { prices, warrantyEnd, deviceFlags, limitText } from "./acceptance.js";
+import { prices, warrantyEnd, deviceFlags, limitText, showValue, isPassFail } from "./acceptance.js";
 
 /**
  * One acceptance procedure → Excel:
@@ -35,7 +35,6 @@ export function exportAcceptance(proc) {
     ["Status", proc.status === "closed" ? `Closed ${d10(proc.closedAt)} by ${proc.closedBy}` : "Open"],
     ["Opened", `${d10(proc.createdAt)} by ${proc.createdBy}`],
     ["KN required", proc.knRequired ? "Yes" : "No"],
-    ["Electrical safety tests", proc.esaRequired ? "Yes" : "No"],
     ["Warranty (years)", proc.warrantyYears ?? ""],
     ["Notes", proc.notes || ""],
     [],
@@ -56,15 +55,15 @@ export function exportAcceptance(proc) {
   XLSX.utils.book_append_sheet(wb, ws, "Summary");
 
   proc.models.forEach(m => {
-    const tests = proc.esaRequired ? m.tests : [];
+    const tests = m.tests || [];
     const head = ["#", "HTM Number", ...(proc.knRequired ? ["KN Number"] : []), "Serial Number",
-      ...tests.map(t => `${t.name}${t.unit ? ` (${t.unit})` : ""} [${limitText(t)}]`),
+      ...tests.map(t => `${t.name}${t.unit && !isPassFail(t) ? ` (${t.unit})` : ""} [${limitText(t)}]`),
       "Warranty ends", "Status", "Note", "Entered by", "Entered on"];
     const rows = [[`${m.deviceType} — ${m.manufacturer} ${m.model}`], [], head];
     live(m).forEach((d, i) => {
       const flags = deviceFlags(proc, m, d);
       rows.push([i + 1, d.htm, ...(proc.knRequired ? [d.kn] : []), d.serial,
-        ...tests.map(t => d.results?.[t.id] ?? ""),
+        ...tests.map(t => showValue(t, d.results?.[t.id])),
         d10(warrantyEnd(proc, m, d.createdAt)),
         d.status === "accepted" ? `Accepted by ${d.decidedBy}${d.decisionNote ? " — " + d.decisionNote : ""}` : flags.length ? "Needs decision: " + flags.join("; ") : "OK",
         d.note, d.createdBy, d10(d.createdAt)]);
@@ -79,7 +78,7 @@ export function exportAcceptance(proc) {
     const rows = [["#", "Model", "HTM Number", ...(proc.knRequired ? ["KN Number"] : []), "Serial Number", "Reason", "Rejected by", "Rejected on", "Readings", "Note"]];
     rejected.forEach((d, i) => {
       const m = proc.models.find(x => x.id === d.modelId) || { tests: [] };
-      const readings = (proc.esaRequired ? m.tests : []).map(t => `${t.name}: ${d.results?.[t.id] ?? ""}${t.unit ? " " + t.unit : ""}`).join("; ");
+      const readings = (m.tests || []).map(t => `${t.name}: ${showValue(t, d.results?.[t.id])}${t.unit && !isPassFail(t) ? " " + t.unit : ""}`).join("; ");
       rows.push([i + 1, `${m.manufacturer || ""} ${m.model || ""}`.trim(), d.htm, ...(proc.knRequired ? [d.kn] : []), d.serial,
         d.decisionNote, d.decidedBy, d10(d.decidedAt), readings, d.note]);
     });

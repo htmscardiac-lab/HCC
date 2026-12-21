@@ -191,6 +191,7 @@ export const STYLE = `
     .stat-value { font-size: 25px; }
     .stat-card { padding: 12px 14px; }
     .nav-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 16px; }
+    .nav-cards.nav-cards-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .nav-card { padding: 10px 11px; }
     .nav-card.active { padding: 9px 10px; }
     .nav-card .nav-icon { height: 25px; }
