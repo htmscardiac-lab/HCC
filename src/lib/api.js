@@ -798,8 +798,14 @@ export async function syncRecords(prev, next) {
         !== JSON.stringify({ ...r, devices: undefined });
   });
   if (changed.length) {
-    const { error } = await supabase.from("records").upsert(await Promise.all(changed.map(recordRow)));
-    if (error) throw error;
+    // One batch per module: HCC, PPM and CM rows have different columns, and in a
+    // mixed batch a column missing from one row is sent as NULL (e.g. notes on a
+    // CM work order added by a corrective action).
+    const rows = await Promise.all(changed.map(recordRow));
+    for (const mod of [...new Set(rows.map(r => r.module))]) {
+      const { error } = await supabase.from("records").upsert(rows.filter(r => r.module === mod));
+      if (error) throw error;
+    }
   }
 
   // 3. Devices that disappeared while their record survived
