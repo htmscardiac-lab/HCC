@@ -11,6 +11,7 @@ import ChecklistBuilder from "./components/ChecklistBuilder.jsx";
 import ListsManager from "./components/ListsManager.jsx";
 import { FaultyPartsAdmin } from "./components/DefectiveReview.jsx";
 import { SignupModal, RequestsPanel } from "./components/SignupRequest.jsx";
+import { ForgotPasswordModal, ResetPasswordScreen, AddEmailScreen } from "./components/AccountEmail.jsx";
 import { UnlockScreen, VaultModal } from "./components/Vault.jsx";
 import * as V from "./lib/vault.js";
 import HCC from "./modules/HCC.jsx";
@@ -86,6 +87,7 @@ export default function App() {
   sessionRef.current = session;
   const reloadTimer = useRef(null);
   const [kickedOut, setKickedOut] = useState("");
+  const [recovery, setRecovery] = useState(false);
 
   /** End the session immediately and explain why on the sign-in screen. */
   const forceSignOut = useCallback(async (reason) => {
@@ -178,6 +180,10 @@ export default function App() {
   useEffect(() => {
     (async () => {
       try {
+        // Opened from a password-reset email?
+        const link = await api.readRecoveryLink();
+        if (link === "recovery") { setRecovery(true); setBooting(false); return; }
+        if (link === "expired") setKickedOut("This reset link has expired or was already used. Request a new one from “Forgot your password?”.");
         const s = await api.restoreSession();
         if (s) setSession(s);
       } catch (err) { console.error(err); }
@@ -279,10 +285,24 @@ export default function App() {
 
   if (booting) return <><style>{STYLE}</style></>;
 
+  if (recovery) {
+    return <><style>{STYLE}</style>
+      <ResetPasswordScreen onDone={() => { setRecovery(false); setKickedOut("Password changed. Sign in with your new password."); }} />
+    </>;
+  }
+
   if (!session) {
     return <><style>{STYLE}</style>
       <Login notice={kickedOut}
              onLogin={(s) => { setKickedOut(""); setSession(s); }} />
+    </>;
+  }
+
+  // Accounts from before emails were collected add one once
+  if (!session.hasEmail) {
+    return <><style>{STYLE}</style>
+      <AddEmailScreen session={session} onLogout={logout}
+                      onSaved={() => setSession(s => ({ ...s, hasEmail: true }))} />
     </>;
   }
 
@@ -668,30 +688,7 @@ function Login({ onLogin, notice = "" }) {
 
       {signup && <SignupModal onClose={() => setSignup(false)} onActivated={onLogin} />}
 
-      {forgot && (
-        <Modal title="Forgot Password" onClose={() => setForgot(false)}
-          footer={<button className="btn-primary" onClick={() => setForgot(false)}>Got it</button>}>
-          <div style={{ textAlign: "center", padding: "6px 4px 2px" }}>
-            <div style={{
-              width: 52, height: 52, borderRadius: "50%", background: "var(--gold-lt)",
-              border: "2px solid var(--gold-mid)", display: "flex", alignItems: "center",
-              justifyContent: "center", margin: "0 auto 16px"
-            }}>
-              <Ic d={D.key} size={24} stroke="var(--gold)" />
-            </div>
-            <div style={{ fontSize: 15, fontWeight: 800, color: "var(--green3)", marginBottom: 10 }}>
-              Ask an HTMS administrator to reset it
-            </div>
-            <p style={{ fontSize: 13, color: "var(--text2)", lineHeight: 1.65, maxWidth: 380, margin: "0 auto" }}>
-              Accounts here sign in with a username, not an email address, so there is no
-              reset link to send. An administrator can set a new password for you in
-              seconds from <strong>Users → Password</strong>.
-              <br /><br />
-              Once you are back in, change it to something only you know from the same screen.
-            </p>
-          </div>
-        </Modal>
-      )}
+      {forgot && <ForgotPasswordModal onClose={() => setForgot(false)} />}
     </div>
   );
 }

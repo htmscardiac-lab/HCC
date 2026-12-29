@@ -52,6 +52,16 @@ export const AUTH_DOMAIN = "htms.local";
 export const emailFor = (username) =>
   `${String(username).trim().toLowerCase()}@${AUTH_DOMAIN}`;
 
+/** A real mailbox (not the generated htms.local address). */
+export const isRealEmail = (e) => !!e && !String(e).toLowerCase().endsWith("@" + AUTH_DOMAIN);
+export const emailProblem = (e) => {
+  const v = String(e || "").trim();
+  if (!v) return "Email is required.";
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return "Enter a valid email address.";
+  if (!isRealEmail(v)) return "Enter your real email address.";
+  return "";
+};
+
 /**
  * The one password rule used everywhere a password is set: at least 8
  * characters, with at least one letter and one number. Returns the problem as
@@ -71,7 +81,7 @@ export function friendlyError(error) {
   if (/Invalid login credentials/i.test(m)) return "Invalid username or password.";
   if (/Failed to fetch|NetworkError/i.test(m))
     return "Cannot reach the server. Check the network connection, then try again.";
-  if (/User already registered/i.test(m)) return "That username is already taken.";
+  if (/User already registered|already been registered/i.test(m)) return "This email is already used by another account.";
   if (/Email not confirmed/i.test(m))
     return "Email confirmation is still switched on in Supabase. " +
            "Turn it off under Authentication → Sign In / Providers → Email.";

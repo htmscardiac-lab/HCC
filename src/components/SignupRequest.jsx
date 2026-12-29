@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Ic, D, Modal, fmt, Empty, SL } from "../lib/utils.jsx";
-import { friendlyError, passwordProblem } from "../lib/supabase.js";
+import { friendlyError, passwordProblem, emailProblem } from "../lib/supabase.js";
 import * as api from "../lib/api.js";
 
 /**
@@ -16,7 +16,7 @@ import * as api from "../lib/api.js";
  */
 
 export function SignupModal({ onClose, onActivated }) {
-  const [f, setF]     = useState({ name: "", username: "", password: "", confirm: "", reason: "" });
+  const [f, setF]     = useState({ name: "", username: "", email: "", password: "", confirm: "", reason: "" });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -28,6 +28,7 @@ export function SignupModal({ onClose, onActivated }) {
     if (!f.username.trim())  { setErr("Username is required."); return; }
     if (!/^[a-zA-Z0-9._-]+$/.test(f.username.trim()))
       { setErr("Username may contain letters, numbers, dot, dash and underscore only."); return; }
+    if (emailProblem(f.email)) { setErr(emailProblem(f.email)); return; }
     if (!f.password)         { setErr("Password is required."); return; }
     if (passwordProblem(f.password)) { setErr(passwordProblem(f.password)); return; }
     if (f.password !== f.confirm) { setErr("The two passwords do not match."); return; }
@@ -94,12 +95,18 @@ export function SignupModal({ onClose, onActivated }) {
         <input value={f.username} onChange={e => setF({ ...f, username: e.target.value })}
                placeholder="Choose a username" style={{ fontFamily: "var(--mono)" }} />
       </div>
+      <div className="field">
+        <label>Email *</label>
+        <input type="email" inputMode="email" autoCapitalize="none" value={f.email}
+               onChange={e => setF({ ...f, email: e.target.value })}
+               placeholder="Used to reset your password" />
+      </div>
       <div className="grid-2">
         <div className="field">
           <label>Password *</label>
           <input type="password" value={f.password}
                  onChange={e => setF({ ...f, password: e.target.value })}
-                 placeholder="At least 6 characters" />
+                 placeholder="At least 8 characters" />
         </div>
         <div className="field">
           <label>Confirm Password *</label>

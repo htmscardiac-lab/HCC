@@ -1,4 +1,4 @@
-import { supabase, signupClient, emailFor, passwordProblem } from "./supabase.js";
+import { supabase, signupClient, emailFor, passwordProblem, emailProblem, isRealEmail } from "./supabase.js";
 import * as V from "./vault.js";
 
 /**
@@ -74,6 +74,7 @@ export async function signIn(username, password) {
 
 export const sessionFrom = (p) => ({
   id: p.id, username: p.username, name: p.full_name, role: p.role,
+  hasEmail: isRealEmail(p.auth_email),
 });
 
 export async function fetchMyProfile(userId) {
@@ -96,6 +97,62 @@ export async function restoreSession() {
 
 export const signOut = () => supabase.auth.signOut();
 
+/** Save the signed-in person's real email (also their password-reset address). */
+export async function setMyEmail(email) {
+  const bad = emailProblem(email);
+  if (bad) throw new Error(bad);
+  const { error } = await supabase.rpc("set_my_email", { p_email: email.trim() });
+  if (error) throw error;
+  await supabase.auth.refreshSession().catch(() => {});
+}
+
+/** Where reset links bring people back to: this same page. */
+const appUrl = () => window.location.origin + window.location.pathname;
+
+/**
+ * Email a password-reset link to the account behind a username. Accounts
+ * without a real email (added before emails were collected) get a clear
+ * message to ask an administrator instead.
+ */
+export async function requestPasswordReset(username) {
+  const uname = String(username || "").trim().toLowerCase();
+  if (!uname) throw new Error("Enter your username.");
+  const { data: addr, error } = await supabase.rpc("login_email", { p_username: uname });
+  if (error) throw error;
+  if (!addr) throw new Error("No account with that username.");
+  if (!isRealEmail(addr)) throw new Error("NO_EMAIL");
+  const { error: e2 } = await supabase.auth.resetPasswordForEmail(addr, { redirectTo: appUrl() });
+  if (e2) throw e2;
+}
+
+/**
+ * A reset link lands here as #access_token=…&type=recovery. Returns
+ * "recovery" (a temporary session is now open), "expired" (the link was used
+ * or timed out), or "" (not a reset link). The address bar is cleaned either way.
+ */
+export async function readRecoveryLink() {
+  const h = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
+  const clean = () => window.history.replaceState(null, "", appUrl());
+  if (h.get("type") === "recovery" && h.get("access_token")) {
+    const { error } = await supabase.auth.setSession({
+      access_token: h.get("access_token"), refresh_token: h.get("refresh_token") || "",
+    });
+    clean();
+    return error ? "expired" : "recovery";
+  }
+  if (h.get("error_code") || h.get("error")) { clean(); return "expired"; }
+  return "";
+}
+
+/** Finish a reset: set the new password, then sign out so they sign in fresh. */
+export async function finishPasswordReset(newPassword) {
+  const weak = passwordProblem(newPassword);
+  if (weak) throw new Error(weak);
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throw error;
+  await supabase.auth.signOut();
+}
+
 /**
  * Create an account. The very first account ever created becomes an active
  * admin automatically (handled by the handle_new_user trigger); every later
@@ -108,11 +165,17 @@ export async function requestAccount({ name, username, email, password, reason }
   const weak = passwordProblem(password);
   if (weak) throw new Error(weak);
 
+  const badEmail = emailProblem(email);
+  if (badEmail) throw new Error(badEmail);
+  const mail = email.trim().toLowerCase();
+
   const { data: taken } = await supabase.rpc("username_taken", { p_username: uname });
   if (taken) throw new Error("That username is already taken.");
 
+  // The account signs in with its real email behind the scenes (people still
+  // type their username); the same address receives password-reset links.
   const { data, error } = await supabase.auth.signUp({
-    email: emailFor(uname),
+    email: mail,
     password,
     options: { data: { username: uname, full_name: name.trim() } },
   });
@@ -121,7 +184,7 @@ export async function requestAccount({ name, username, email, password, reason }
   await supabase.from("signup_requests").insert({
     full_name: name.trim(),
     username: uname,
-    email: (email || "").trim() || emailFor(uname),
+    email: mail,
     reason: (reason || "").trim(),
     status: "pending",
   });
