@@ -82,6 +82,14 @@ export function computeReport(kind, records, now, start = windowStart(kind, now)
     .flatMap(r => at(r, "outgoing").map(d => ({ d, r, h: hoursSince(outSince(r), now) })));
   overdueIn.sort((a, b) => b.h - a.h); overdueOut.sort((a, b) => b.h - a.h);
 
+  // Delays that ended in this period: inspected after more than 2 h in In Process,
+  // or collected after more than 24 h in Outgoing.
+  const lateIn = inspected.map(d => ({ d, r: d._r, h: (new Date(d.inspection_date) - new Date(d._r.entry_date)) / 3600e3 }))
+    .filter(x => x.h > OVERDUE_IN_PROCESS_H).sort((a, b) => b.h - a.h);
+  const lateOut = released.filter(d => d.outgoing_at || d._r.outgoing_at)
+    .map(d => ({ d, r: d._r, h: (new Date(d._r.exit_date) - new Date(d.outgoing_at || d._r.outgoing_at)) / 3600e3 }))
+    .filter(x => x.h > OVERDUE_OUTGOING_H).sort((a, b) => b.h - a.h);
+
   const types = {};
   const bump = (list, k) => list.forEach(d => { const t = typeOf(d); (types[t] ||= { received: 0, working: 0, defective: 0, released: 0 })[k]++; });
   bump(received, "received"); bump(working, "working"); bump(defective, "defective"); bump(released, "released");
@@ -95,7 +103,7 @@ export function computeReport(kind, records, now, start = windowStart(kind, now)
     kind, start, end: now,
     counts: { received: received.length, released: released.length, inspected: inspected.length, working: working.length,
               defective: defective.length, owned: owned.length, notOwned: notOwned.length, pendingOwner: pendingOwner.length },
-    now: now_, overdueIn, overdueOut, byType, complaints,
+    now: now_, overdueIn, overdueOut, lateIn, lateOut, byType, complaints,
   };
 }
 
@@ -124,8 +132,9 @@ ${tile("Received", c.received)}${tile("Released", c.released)}${tile("Working", 
 </tr><tr>${tile("In process", n.inProcess)}${tile("Def. review", n.defectiveReview)}${tile("Outgoing", n.outgoing)}${tile("Overdue", late, late ? "#c2410c" : "#0f3d22")}</tr></table></td></tr>
 <tr><td style="padding:10px 24px 22px;font-size:13.5px;line-height:1.65;color:#3d4a43;">
 ${late ? `<p style="margin:0 0 10px;color:#c2410c;font-weight:600;">${rep.overdueIn.length} overdue in In Process (over ${OVERDUE_IN_PROCESS_H}h) · ${rep.overdueOut.length} overdue in Outgoing (over ${OVERDUE_OUTGOING_H}h)</p>` : ""}
+${rep.lateIn.length + rep.lateOut.length ? `<p style="margin:0 0 10px;">Delayed and closed in this period: <b>${rep.lateIn.length}</b> late inspection(s) · <b>${rep.lateOut.length}</b> late collection(s)</p>` : ""}
 <p style="margin:0 0 10px;">Hospital-owned defective: <b>${c.owned}</b> · Not owned: <b>${c.notOwned}</b>${c.pendingOwner ? ` · Awaiting decision: <b>${c.pendingOwner}</b>` : ""} · Complaints received: <b>${rep.complaints.length}</b></p>
-<p style="margin:0;">The full report — device types, overdue devices and complaint details — is in the attached PDF.</p></td></tr>
+<p style="margin:0;">The full report — device types, overdue and delayed devices, and complaint details — is in the attached PDF.</p></td></tr>
 <tr><td style="background:#f7f9f8;border-top:1px solid #e3ebe6;padding:14px 24px;text-align:center;font-size:11.5px;color:#6b7a72;">
 Cardiac Lab Platform · HTMS-Cardiac · MNGHA<br>Automated report — please do not reply.</td></tr>
 </table></td></tr></table></body></html>`;
@@ -180,7 +189,7 @@ export async function buildPdf(rep, libs) {
     y = H - 104;
   };
   const need = (h) => { if (y - h < 44) newPage(); };
-  const heading = (s) => { need(34); text(s, M, y, { size: 12.5, font: FB, color: C.green3 }); y -= 8;
+  const heading = (s) => { need(80); text(s, M, y, { size: 12.5, font: FB, color: C.green3 }); y -= 8;
     page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 1, color: C.line }); y -= 16; };
 
   newPage();
@@ -239,6 +248,14 @@ export async function buildPdf(rep, libs) {
   heading(`Overdue in Outgoing (over ${OVERDUE_OUTGOING_H} hours)`);
   table([{ h: "Device no.", w: 80 }, { h: "Type", w: 150 }, { h: "HTM / SN", w: 110 }, { h: "Ward", w: 85 }, { h: "Waiting", w: 90, color: () => C.orange, bold: true }],
         rep.overdueOut.map(o => [o.d.device_no, o.d.device_type, o.d.htm_sn, o.r.ward, dur(o.h)]), "Nothing overdue.");
+
+  heading(`Delayed and closed — inspected after more than ${OVERDUE_IN_PROCESS_H} hours`);
+  table([{ h: "Device no.", w: 75 }, { h: "Type", w: 135 }, { h: "HTM / SN", w: 100 }, { h: "Inspected", w: 115 }, { h: "Took", w: 90, color: () => C.orange, bold: true }],
+        rep.lateIn.map(o => [o.d.device_no, o.d.device_type, o.d.htm_sn, fmtDateTime(o.d.inspection_date), dur(o.h)]), "No late inspections in this period.");
+
+  heading(`Delayed and closed — collected after more than ${OVERDUE_OUTGOING_H} hours in Outgoing`);
+  table([{ h: "Device no.", w: 75 }, { h: "Type", w: 135 }, { h: "HTM / SN", w: 100 }, { h: "Collected", w: 115 }, { h: "Waited", w: 90, color: () => C.orange, bold: true }],
+        rep.lateOut.map(o => [o.d.device_no, o.d.device_type, o.d.htm_sn, fmtDateTime(o.r.exit_date), dur(o.h)]), "No late collections in this period.");
 
   heading("Complaints received");
   table([{ h: "Device no.", w: 70 }, { h: "Type", w: 105 }, { h: "HTM / SN", w: 85 }, { h: "Complaint", w: 175, wrap: true },
