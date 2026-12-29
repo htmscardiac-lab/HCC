@@ -7,6 +7,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { PDFDocument, rgb, StandardFonts } from "npm:pdf-lib@1.17.1";
 import fontkit from "npm:@pdf-lib/fontkit@1.1.1";
 import nodemailer from "npm:nodemailer@6.9.16";
+import { Buffer } from "node:buffer";
 import { computeReport, buildPdf, emailHtml, subjectOf, isWorkdayNow, isThursday, isLastWorkdayOfMonth } from "./report.ts";
 
 const SITE = "https://htmscardiac-lab.github.io/HCC";
@@ -53,9 +54,9 @@ Deno.serve(async (req) => {
       const pdf = await buildPdf(rep, { PDFDocument, rgb, StandardFonts, fontkit, shapeArabic, arabicFont, mnghaPng, htmsPng });
       const subject = subjectOf(rep);
       await mail.sendMail({
-        from: `"Cardiac Lab Platform" <${SENDER}>`, to: body.to || TO, subject,
+        from: `"Cardiac Lab Platform" <${SENDER}>`, to: TO, subject,
         html: emailHtml(rep, `${SITE}/email`),
-        attachments: [{ filename: subject.replace(/[^A-Za-z0-9 _-]+/g, "").replace(/\s+/g, "_") + ".pdf", content: pdf, contentType: "application/pdf" }],
+        attachments: [{ filename: subject.replace(/[^A-Za-z0-9 _-]+/g, "").replace(/\s+/g, "_") + ".pdf", content: Buffer.from(pdf), contentType: "application/pdf" }],
       });
       sent.push(subject);
     }
