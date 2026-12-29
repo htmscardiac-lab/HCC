@@ -128,7 +128,7 @@ export function emailHtml(rep, logoBase) {
 <td style="padding-left:6px;"><div style="font-size:17px;font-weight:700;color:#fff;">HCC ${TITLES[rep.kind]}</div>
 <div style="font-size:12px;color:#c3dfc9;">${esc(fmtDateTime(rep.start))} → ${esc(fmtDateTime(rep.end))}</div></td></tr></table></td></tr>
 <tr><td style="padding:18px 16px 4px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-${tile("Received", c.received)}${tile("Released", c.released)}${tile("Working", c.working, "#1a6b3c")}${tile("Defective", c.defective, "#b3261e")}
+${tile("Received", c.received)}${tile("Collected", c.released)}${tile("Working", c.working, "#1a6b3c")}${tile("Defective", c.defective, "#b3261e")}
 </tr><tr>${tile("In process", n.inProcess)}${tile("Def. review", n.defectiveReview)}${tile("Outgoing", n.outgoing)}${tile("Overdue", late, late ? "#c2410c" : "#0f3d22")}</tr></table></td></tr>
 <tr><td style="padding:10px 24px 22px;font-size:13.5px;line-height:1.65;color:#3d4a43;">
 ${late ? `<p style="margin:0 0 10px;color:#c2410c;font-weight:600;">${rep.overdueIn.length} overdue in In Process (over ${OVERDUE_IN_PROCESS_H}h) · ${rep.overdueOut.length} overdue in Outgoing (over ${OVERDUE_OUTGOING_H}h)</p>` : ""}
@@ -196,7 +196,7 @@ export async function buildPdf(rep, libs) {
   // Summary tiles
   const c = rep.counts, n = rep.now;
   const late = rep.overdueIn.length + rep.overdueOut.length;
-  const tiles = [["Received", c.received, C.green3], ["Released", c.released, C.green3], ["Working", c.working, C.green], ["Defective", c.defective, C.red],
+  const tiles = [["Received", c.received, C.green3], ["Collected", c.released, C.green3], ["Working", c.working, C.green], ["Defective", c.defective, C.red],
                  ["In process now", n.inProcess, C.green3], ["Defective review", n.defectiveReview, C.green3], ["Outgoing now", n.outgoing, C.green3], ["Overdue now", late, late ? C.orange : C.green3]];
   heading("Summary");
   const tw = (W - 2 * M - 3 * 8) / 4;
@@ -238,7 +238,7 @@ export async function buildPdf(rep, libs) {
   };
 
   heading("By device type");
-  table([{ h: "Device type", w: 215 }, { h: "Received", w: 70 }, { h: "Working", w: 70 }, { h: "Defective", w: 70 }, { h: "Released", w: 70 }],
+  table([{ h: "Device type", w: 215 }, { h: "Received", w: 70 }, { h: "Working", w: 70 }, { h: "Defective", w: 70 }, { h: "Collected", w: 70 }],
         rep.byType.map(t => [t.type, t.received, t.working, t.defective, t.released]), "No device activity in this period.");
 
   heading(`Overdue in In Process (over ${OVERDUE_IN_PROCESS_H} hours)`);
