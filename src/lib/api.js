@@ -110,19 +110,14 @@ export async function setMyEmail(email) {
 const appUrl = () => window.location.origin + window.location.pathname;
 
 /**
- * Email a password-reset link to the account behind a username. Accounts
- * without a real email (added before emails were collected) get a clear
- * message to ask an administrator instead.
+ * Email a password-reset link. Supabase does not say whether the address
+ * belongs to an account, so the reply is the same either way.
  */
-export async function requestPasswordReset(username) {
-  const uname = String(username || "").trim().toLowerCase();
-  if (!uname) throw new Error("Enter your username.");
-  const { data: addr, error } = await supabase.rpc("login_email", { p_username: uname });
+export async function requestPasswordReset(email) {
+  const bad = emailProblem(email);
+  if (bad) throw new Error(bad);
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim().toLowerCase(), { redirectTo: appUrl() });
   if (error) throw error;
-  if (!addr) throw new Error("No account with that username.");
-  if (!isRealEmail(addr)) throw new Error("NO_EMAIL");
-  const { error: e2 } = await supabase.auth.resetPasswordForEmail(addr, { redirectTo: appUrl() });
-  if (e2) throw e2;
 }
 
 /**

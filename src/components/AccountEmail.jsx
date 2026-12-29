@@ -7,7 +7,7 @@ import * as api from "../lib/api.js";
 /**
  * Self-service password reset by email.
  *
- *  · ForgotPasswordModal — login screen: username → reset link by email
+ *  · ForgotPasswordModal — login screen: email → reset link
  *  · ResetPasswordScreen — opened from the link: choose a new password
  *  · AddEmailScreen      — after sign-in, for accounts that have no email yet
  */
@@ -30,19 +30,18 @@ function Card({ children }) {
 export function ForgotPasswordModal({ onClose }) {
   const [u, setU] = useState("");
   const [err, setErr] = useState("");
-  const [state, setState] = useState("");   // "" | "sent" | "noemail"
+  const [sent, setSent] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const send = async () => {
     if (busy) return;
     setErr(""); setBusy(true);
-    try { await api.requestPasswordReset(u); setState("sent"); }
-    catch (e) { if (e.message === "NO_EMAIL") setState("noemail"); else setErr(friendlyError(e)); }
+    try { await api.requestPasswordReset(u); setSent(true); }
+    catch (e) { setErr(friendlyError(e)); }
     finally { setBusy(false); }
   };
 
-  if (state) {
-    const sent = state === "sent";
+  if (sent) {
     return (
       <Modal title="Forgot Password" onClose={onClose}
         footer={<button className="btn-primary" onClick={onClose}>Got it</button>}>
@@ -52,14 +51,12 @@ export function ForgotPasswordModal({ onClose }) {
             <Ic d={sent ? D.check : D.key} size={24} stroke={sent ? "var(--green)" : "var(--gold)"} />
           </div>
           <div style={{ fontSize: 15, fontWeight: 800, color: "var(--green3)", marginBottom: 10 }}>
-            {sent ? "Check your email" : "No email on this account"}
+            Check your email
           </div>
           <p style={{ fontSize: 13, color: "var(--text2)", lineHeight: 1.65, maxWidth: 380, margin: "0 auto" }}>
-            {sent ? <>A link to choose a new password was sent to the email on <strong>@{u.trim().toLowerCase()}</strong>.
-                      It works once and expires in 1 hour.<br /><br />
-                      Not there? Check the <strong>Spam / Junk</strong> folder.</>
-                  : <>This account was created before emails were collected, so there is nowhere to send a link.
-                      Ask an HTMS administrator to reset your password. After you sign in, you will be asked to add your email.</>}
+            If an account uses <strong>{u.trim().toLowerCase()}</strong>, a link to choose a new password is on its way.
+            It works once and expires in 1 hour.<br /><br />
+            Not there? Check the <strong>Spam / Junk</strong> folder.
           </p>
         </div>
       </Modal>
@@ -73,13 +70,18 @@ export function ForgotPasswordModal({ onClose }) {
         <button className="btn-primary" onClick={send} disabled={busy}>{busy ? "Sending…" : "Send reset link"}</button>
       </>}>
       <p style={{ fontSize: 13, color: "var(--text2)", lineHeight: 1.6, marginTop: 0 }}>
-        Enter your username. We will email you a link to choose a new password.
+        Enter the email on your account. We will send you a link to choose a new password.
       </p>
       {err && <div className="alert alert-error"><Ic d={D.close} size={13} />{err}</div>}
       <div className="field" style={{ marginBottom: 0 }}>
-        <label>Username</label>
-        <input value={u} onChange={e => setU(e.target.value)} autoFocus autoCapitalize="none"
-               onKeyDown={e => e.key === "Enter" && send()} style={{ fontFamily: "var(--mono)" }} />
+        <label>Email</label>
+        <input type="email" inputMode="email" value={u} onChange={e => setU(e.target.value)} autoFocus autoCapitalize="none"
+               onKeyDown={e => e.key === "Enter" && send()} />
+      </div>
+      <p style={{ fontSize: 12, color: "var(--text3)", lineHeight: 1.55, margin: "10px 0 0" }}>
+        No email on your account yet? Ask an HTMS administrator to reset your password.
+      </p>
+      <div>
       </div>
     </Modal>
   );
