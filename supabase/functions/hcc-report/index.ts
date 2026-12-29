@@ -21,8 +21,10 @@ const bytes = async (url) => { const r = await fetch(url); if (!r.ok) throw new 
 
 Deno.serve(async (req) => {
   try {
-    const key = Deno.env.get("REPORT_KEY");
-    if (!key || req.headers.get("x-report-key") !== key) return new Response("forbidden", { status: 403 });
+    const db = createClient(Deno.env.get("SUPABASE_URL"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
+    // Only the scheduler knows the key (stored in Vault).
+    const { data: ok } = await db.rpc("hcc_report_key_ok", { p_key: req.headers.get("x-report-key") || "" });
+    if (!ok) return new Response("forbidden", { status: 403 });
     const pass = Deno.env.get("GMAIL_APP_PASSWORD");
     if (!pass) throw new Error("GMAIL_APP_PASSWORD is not set");
 
@@ -36,7 +38,6 @@ Deno.serve(async (req) => {
       if (isLastWorkdayOfMonth(now)) kinds.push("monthly");
     }
 
-    const db = createClient(Deno.env.get("SUPABASE_URL"), Deno.env.get("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false } });
     // Device details and ward only — no MRN, name or phone.
     const { data: records, error } = await db.from("records")
       .select("id, ward, status, entry_date, exit_date, outgoing_at, devices(device_no, device_type, htm_sn, model, stage, condition, owned_by_hospital, created_at, inspection_date, outgoing_at, complaint)")
