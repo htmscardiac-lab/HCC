@@ -31,7 +31,7 @@ Deno.serve(async (req) => {
 
     const body = await req.json().catch(() => ({}));
     const now = new Date();
-    let kinds = Array.isArray(body.kinds) ? body.kinds : [];
+    let kinds = Array.isArray(body.kinds) ? body.kinds.filter(k => ["daily", "weekly", "monthly"].includes(k)) : [];
     if (!kinds.length) {
       if (!isWorkdayNow(now)) return Response.json({ skipped: "not a workday" });
       kinds = ["daily"];
