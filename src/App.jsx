@@ -92,7 +92,7 @@ export default function App() {
   /** End the session immediately and explain why on the sign-in screen. */
   const forceSignOut = useCallback(async (reason) => {
     try { await api.signOut(); } catch {}
-    V.lock();
+    await V.forget();
     lastSig.current = "";
     setKickedOut(reason);
     setSession(null);

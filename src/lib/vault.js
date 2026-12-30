@@ -13,8 +13,11 @@
  * "verifier" (a known phrase encrypted with the key) are stored, so a wrong
  * passphrase is caught at once instead of producing garbage.
  *
- * The derived key is kept in memory and in this tab's sessionStorage, so a
- * page refresh does not ask again; closing the tab forgets it.
+ * The derived key is kept on the device (IndexedDB) as a non-extractable
+ * CryptoKey: the browser can use it, but no script can read or copy it out.
+ * So the passphrase is asked for once per device, also after signing out or
+ * closing the app. It is asked again when the passphrase changes, when the
+ * browser's data is cleared, or when an account is suspended on this device.
  *
  * Values saved before encryption was switched on are plain text; they are
  * still read normally (anything without the "enc:v1:" prefix is returned as is).
@@ -74,17 +77,47 @@ export const currentKey = () => key;
 /** Tell the vault whether this database has encryption switched on. */
 export function setRequired(on) { required = !!on; }
 
+// ── the key saved on this device ───────────────────────────────────────
+const idb = (mode, work) => new Promise((resolve, reject) => {
+  const open = indexedDB.open("htms_vault", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("keys");
+  open.onerror = () => reject(open.error);
+  open.onblocked = () => reject(new Error("blocked"));
+  open.onsuccess = () => {
+    const db = open.result;
+    try {
+      const tx = db.transaction("keys", mode), req = work(tx.objectStore("keys"));
+      tx.oncomplete = () => { db.close(); resolve(req.result); };
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    } catch (e) { db.close(); reject(e); }
+  };
+});
+const importRaw = (raw, extractable) => crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, extractable, ["encrypt", "decrypt"]);
+
 async function remember(k, salt) {
   key = k; keySalt = salt;
+  let raw;
+  try { raw = await crypto.subtle.exportKey("raw", k); } catch { return; }
   try {
-    const raw = await crypto.subtle.exportKey("raw", k);
-    sessionStorage.setItem(SS_KEY, JSON.stringify({ salt, raw: toB64(raw) }));
-  } catch { /* storage unavailable — key stays in memory only */ }
+    const safe = await importRaw(raw, false);
+    await idb("readwrite", st => st.put({ salt, key: safe }, "team"));
+    if (keySalt === salt) key = safe;
+    sessionStorage.removeItem(SS_KEY);
+    navigator.storage?.persist?.().catch(() => {});       // ask the browser not to clear it on its own
+  } catch {
+    // This browser cannot keep it (e.g. a private window): keep it for this tab only
+    try { sessionStorage.setItem(SS_KEY, JSON.stringify({ salt, raw: toB64(raw) })); } catch { /* memory only */ }
+  }
 }
 
-export function lock() {
-  key = null; keySalt = null;
+/** Signing out: drop the key from memory. The device keeps it for the next sign-in. */
+export function lock() { key = null; keySalt = null; }
+
+/** Remove the key from this device as well. */
+export async function forget() {
+  lock();
   try { sessionStorage.removeItem(SS_KEY); } catch {}
+  try { await idb("readwrite", st => st.delete("team")); } catch {}
 }
 
 async function verify(k, config) {
@@ -99,14 +132,22 @@ export async function unlock(passphrase, config) {
   await remember(k, config.salt);
 }
 
-/** Re-use the key saved in this tab, if it still matches the configuration. */
+/** Re-use the key saved on this device, if it still matches the configuration. */
 export async function restore(config) {
   try {
+    const saved = await idb("readonly", st => st.get("team"));
+    if (saved?.salt === config.salt && await verify(saved.key, config)) {
+      key = saved.key; keySalt = config.salt;
+      return true;
+    }
+  } catch { /* storage unavailable — try this tab */ }
+  try {
+    // A key kept for this tab only (also how every tab kept it before this version)
     const saved = JSON.parse(sessionStorage.getItem(SS_KEY) || "null");
     if (!saved || saved.salt !== config.salt) return false;
-    const k = await crypto.subtle.importKey("raw", fromB64(saved.raw), { name: "AES-GCM" }, true, ["encrypt", "decrypt"]);
+    const k = await importRaw(fromB64(saved.raw), true);
     if (!(await verify(k, config))) return false;
-    key = k; keySalt = config.salt;
+    await remember(k, config.salt);
     return true;
   } catch { return false; }
 }
@@ -119,7 +160,7 @@ export async function newConfig(passphrase) {
   return { config: { salt, iterations: ITERATIONS, verifier }, key: k };
 }
 
-/** Switch this tab to a newly applied configuration. */
+/** Switch this device to a newly applied configuration. */
 export async function adopt(k, config) { required = true; await remember(k, config.salt); }
 
 // ── field helpers used by the data layer ───────────────────────────────

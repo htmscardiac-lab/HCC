@@ -6,7 +6,7 @@ import * as V from "../lib/vault.js";
 import * as api from "../lib/api.js";
 
 /**
- * Shown after sign-in when patient data is encrypted and this tab does not
+ * Shown after sign-in when patient data is encrypted and this device does not
  * hold the key yet. Nothing loads until the team passphrase is entered.
  */
 export function UnlockScreen({ config, session, onUnlocked, onLogout }) {
@@ -39,7 +39,7 @@ export function UnlockScreen({ config, session, onUnlocked, onLogout }) {
           <h1 style={{ fontSize: 18, fontWeight: 800, color: "var(--green3)", marginBottom: 6 }}>Unlock patient data</h1>
           <p style={{ fontSize: 12.5, color: "var(--text3)", lineHeight: 1.6 }}>
             Signed in as <strong>@{session.username}</strong>. Patient details are encrypted —
-            enter the team passphrase to open them on this device.
+            enter the team passphrase once to open them on this device. It will not ask again here.
           </p>
         </div>
 
@@ -135,7 +135,7 @@ export function VaultModal({ status, onDone, onClose }) {
       ) : (<>
         <SL>{on ? "Set a new team passphrase" : "Choose the team passphrase"}</SL>
         <ul style={{ fontSize: 12.5, color: "var(--text2)", lineHeight: 1.7, margin: "8px 0 14px", paddingLeft: 18 }}>
-          <li>Everyone enters it once after signing in on a new tab or device.</li>
+          <li>Everyone enters it once on each device or browser.</li>
           <li>Use five or more random words joined by dashes, at least 16 characters.</li>
           <li><strong>If it is lost, encrypted patient details cannot be recovered by anyone.</strong> Keep two written copies in a safe place.</li>
           <li>Share it in person only — never by WhatsApp or email.</li>
